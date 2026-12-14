@@ -55,8 +55,6 @@ const enUS = {
   'product.selectSpec': 'Please select',
   'product.chooseSpec': 'Please select a spec',
   'product.notFound': 'This product is unavailable',
-  'product.freeShipping': 'Free shipping',
-  'product.returnPolicy': '7-day returns',
   'product.selectLabel': 'Select',
   'product.specLabel': 'Specs',
   'product.detailTitle': 'Product details',
