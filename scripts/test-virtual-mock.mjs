@@ -75,6 +75,34 @@ try {
   const paidOrder = call(order, detailRoute, { params: { orderCode: created.orderCode } });
   assert.equal(paidOrder.paymentStatus, 'PAID');
   assert.equal(paidOrder.shippingAddress, undefined);
+
+  const underscoredOrderCode = 'MOCK_VIRTUAL_ORDER_1';
+  const { createdOrdersMap } = await vite.ssrLoadModule('/src/mock/modules/checkout.mock.ts');
+  createdOrdersMap.set(underscoredOrderCode, {
+    orderCode: underscoredOrderCode,
+    totalAmount: 59,
+    payableAmount: 59,
+    items: context.items,
+    createdAt: new Date().toISOString(),
+  });
+  const underscoredSession = call(
+    order,
+    '[POST]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/initiate-payment',
+    { params: { orderCode: underscoredOrderCode } },
+  );
+  assert.equal(
+    call(order, statusRoute, { params: { sessionCode: underscoredSession.sessionCode } }),
+    'PENDING',
+  );
+  assert.equal(
+    call(order, statusRoute, { params: { sessionCode: underscoredSession.sessionCode } }),
+    'SUCCESS',
+  );
+  assert.equal(
+    call(order, detailRoute, { params: { orderCode: underscoredOrderCode } }).paymentStatus,
+    'PAID',
+  );
+  createdOrdersMap.delete(underscoredOrderCode);
   const [fulfillment] = call(order, fulfillmentRoute, { params: { orderCode: created.orderCode } });
   assert.equal(fulfillment.type, 'VIRTUAL');
   assert.equal(fulfillment.status, 'COMPLETED');

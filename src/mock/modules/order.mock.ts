@@ -270,7 +270,7 @@ function getAllOrders(): OrderResponse[] {
  */
 const sessionStatusMap = new Map<
   string,
-  { status: string; queryCount: number; finalStatus: 'SUCCESS' | 'FAILED' }
+  { orderCode: string; status: string; queryCount: number; finalStatus: 'SUCCESS' | 'FAILED' }
 >();
 
 export default defineMock({
@@ -497,7 +497,12 @@ export default defineMock({
     )
       ? 'SUCCESS'
       : faker.helpers.arrayElement(['SUCCESS', 'FAILED'] as const);
-    sessionStatusMap.set(sessionCode, { status: 'PENDING', queryCount: 0, finalStatus });
+    sessionStatusMap.set(sessionCode, {
+      orderCode: params.orderCode,
+      status: 'PENDING',
+      queryCount: 0,
+      finalStatus,
+    });
     const prepayId = `mock_prepay_${faker.string.alphanumeric(20)}`;
 
     return {
@@ -549,8 +554,7 @@ export default defineMock({
     if (session.queryCount >= 2) {
       session.status = session.finalStatus;
       if (session.status === 'SUCCESS') {
-        const orderCode = params.sessionCode.split('_')[1];
-        const created = createdOrdersMap.get(orderCode);
+        const created = createdOrdersMap.get(session.orderCode);
         if (created && !created.paidAt) {
           created.paidAt = new Date().toISOString();
         }
