@@ -44,7 +44,7 @@ export const orderApi = {
    */
   getPaymentMethods: (orderCode: string) => {
     return api.Get<PaymentMethodPublicResponse[]>(
-      `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${orderCode}/payment-methods`,
+      `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${encodeURIComponent(orderCode)}/payment-methods`,
     );
   },
 

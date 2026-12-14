@@ -506,3 +506,22 @@ test('a failed result refresh cannot reuse an older paid order as new confirmati
   assert.equal(h.resultPage.queryFailed.value, true);
   h.dispose();
 });
+
+test('getPaymentMethods encodes orderCode path segments safely', () => {
+  const requestedPaths = [];
+  const { orderApi } = loadTypeScript('../src/api/modules/order.ts', {
+    '@/utils/request': {
+      alovaInst: {
+        Get: (path) => {
+          requestedPaths.push(path);
+          return path;
+        },
+        Post: () => ({}),
+      },
+    },
+  });
+  orderApi.getPaymentMethods('order/1?foo=bar#baz');
+  assert.deepEqual(requestedPaths, [
+    '/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/order%2F1%3Ffoo%3Dbar%23baz/payment-methods',
+  ]);
+});
