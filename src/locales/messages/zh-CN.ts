@@ -96,6 +96,7 @@ const zhCN = {
   'cart.selectItemsFirst': '请先选择商品',
   'cart.selectItems': '请选择商品',
   'cart.noCheckoutItems': '缺少可结算商品',
+  'cart.inquiryNotCheckoutable': '询价商品不支持直接结算，请联系商家询价',
   'cart.maxQuantity': defineNamedMessage((named) => `每件商品最多加 ${named('max')} 件`),
   'cart.operationFailed': '操作失败',
   'cart.removeFailed': '删除失败',

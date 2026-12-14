@@ -96,6 +96,8 @@ const enUS = {
   'cart.selectItemsFirst': 'Please select items first',
   'cart.selectItems': 'Please select items',
   'cart.noCheckoutItems': 'No items available for checkout',
+  'cart.inquiryNotCheckoutable':
+    'Price-on-request items cannot be checked out directly. Please contact sales.',
   'cart.maxQuantity': defineNamedMessage((named) => `Each item can be added up to ${named('max')}`),
   'cart.operationFailed': 'Operation failed',
   'cart.removeFailed': 'Delete failed',

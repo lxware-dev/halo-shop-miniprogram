@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { onShow } from '@dcloudio/uni-app';
+import { onShow, onUnload } from '@dcloudio/uni-app';
 import { useI18n } from 'vue-i18n';
 import AppLoading from '@/components/common/AppLoading.vue';
 import AppEmpty from '@/components/common/AppEmpty.vue';
 import LoginPanel from '@/components/business/LoginPanel.vue';
+import ProductInquirySheet from '@/components/business/ProductInquirySheet.vue';
 import { cartApi } from '@/api/modules/cart';
 import { productApi } from '@/api/modules/product';
 import { useAppConfig } from '@/config';
+import { useProductInquiry } from '@/composables/useProductInquiry';
+import { isInquiryVariant } from '@/helpers/inquiry';
 import { getSpecText } from '@/helpers/order';
 import type {
   CartItemResponse,
@@ -31,6 +34,22 @@ const cartStore = useCartStore();
 const userStore = useUserStore();
 const { t } = useI18n();
 const showLoginPanel = computed(() => !userStore.isLoggedIn);
+const inquiry = useProductInquiry();
+const {
+  visible: inquiryVisible,
+  loading: inquiryLoading,
+  error: inquiryError,
+  contacts: inquiryContacts,
+} = inquiry;
+onUnload(inquiry.dispose);
+
+function isInquiryCartItem(item: CartItemResponse): boolean {
+  return isInquiryVariant(item.productVariant);
+}
+
+function handleCartInquiry() {
+  return inquiry.inquire();
+}
 
 const listPaddingBottom = computed(() => {
   if (showLoginPanel.value) {
@@ -104,8 +123,14 @@ function closeSwipe(id: number) {
   }
 }
 
+const selectableItems = computed(() =>
+  isEditing.value ? cartItems.value : cartItems.value.filter((item) => !isInquiryCartItem(item)),
+);
+
 const isAllSelected = computed(
-  () => cartItems.value.length > 0 && selectedIds.value.size === cartItems.value.length,
+  () =>
+    selectableItems.value.length > 0 &&
+    selectableItems.value.every((item) => selectedIds.value.has(item.id!)),
 );
 
 const selectedItems = computed(() =>
@@ -113,10 +138,12 @@ const selectedItems = computed(() =>
 );
 
 const totalPrice = computed(() =>
-  selectedItems.value.reduce(
-    (sum, item) => sum + (item.productVariant?.price ?? 0) * (item.quantity ?? 1),
-    0,
-  ),
+  selectedItems.value.reduce((sum, item) => {
+    if (isInquiryCartItem(item)) {
+      return sum;
+    }
+    return sum + (item.productVariant?.price ?? 0) * (item.quantity ?? 1);
+  }, 0),
 );
 
 const selectedCount = computed(() => selectedItems.value.length);
@@ -139,7 +166,10 @@ async function loadCart() {
   try {
     const data = await runCartQuery({});
     cartItems.value = data ?? [];
-    selectedIds.value = new Set(cartItems.value.map((i) => i.id!));
+    const defaultSelected = isEditing.value
+      ? cartItems.value
+      : cartItems.value.filter((item) => !isInquiryCartItem(item));
+    selectedIds.value = new Set(defaultSelected.map((i) => i.id!));
     syncCartStore(cartItems.value);
   } catch {
   } finally {
@@ -176,14 +206,33 @@ usePagePullRefresh(async () => {
 });
 
 function toggleSelectAll() {
-  selectedIds.value = isAllSelected.value ? new Set() : new Set(cartItems.value.map((i) => i.id!));
+  if (isAllSelected.value) {
+    selectedIds.value = new Set();
+    return;
+  }
+  selectedIds.value = new Set(selectableItems.value.map((i) => i.id!));
 }
 
-function toggleSelect(id: number) {
-  selectedIds.value.has(id) ? selectedIds.value.delete(id) : selectedIds.value.add(id);
+function toggleSelect(item: CartItemResponse) {
+  const id = item.id;
+  if (id == null) {
+    return;
+  }
+  if (!isEditing.value && isInquiryCartItem(item)) {
+    uni.showToast({ title: t('cart.inquiryNotCheckoutable'), icon: 'none' });
+    return;
+  }
+  if (selectedIds.value.has(id)) {
+    selectedIds.value.delete(id);
+  } else {
+    selectedIds.value.add(id);
+  }
 }
 
 async function changeQuantity(item: CartItemResponse, delta: number) {
+  if (isInquiryCartItem(item)) {
+    return;
+  }
   const newQty = (item.quantity ?? 1) + delta;
   if (newQty < 1) {
     return;
@@ -250,6 +299,10 @@ function goToCheckout() {
     uni.showToast({ title: t('cart.selectItems'), icon: 'none' });
     return;
   }
+  if (selectedItems.value.some((item) => isInquiryCartItem(item))) {
+    uni.showToast({ title: t('cart.inquiryNotCheckoutable'), icon: 'none' });
+    return;
+  }
   const checkoutItems = selectedItems.value
     .map((item) => ({
       cartItemId: item.id,
@@ -272,6 +325,11 @@ function toggleEditing() {
   if (!isEditing.value) {
     swipedId.value = null;
     swipedIds.value.clear();
+    for (const item of cartItems.value) {
+      if (item.id != null && isInquiryCartItem(item)) {
+        selectedIds.value.delete(item.id);
+      }
+    }
   }
 }
 
@@ -320,6 +378,8 @@ const skuSelectedVariant = computed(() => {
     null
   );
 });
+
+const isSkuInquiry = computed(() => isInquiryVariant(skuSelectedVariant.value));
 
 const skuDisplayPrice = computed(() => {
   const price = skuSelectedVariant.value?.price;
@@ -395,6 +455,11 @@ async function confirmSkuChange() {
   }
 
   const newVariant = skuSelectedVariant.value;
+  if (isInquiryVariant(newVariant)) {
+    skuVisible.value = false;
+    void handleCartInquiry();
+    return;
+  }
   const newQty = skuQuantity.value;
 
   skuSubmitting.value = true;
@@ -477,13 +542,15 @@ function goToProduct(product: ProductResponse | undefined) {
               @touchmove.stop="onTouchMove($event, item.id!)"
               @touchend="onTouchEnd($event, item.id!)"
             >
-              <view class="self-center shrink-0" @tap.stop="toggleSelect(item.id!)">
+              <view class="self-center shrink-0" @tap.stop="toggleSelect(item)">
                 <view
                   class="w-4 h-4 flex items-center justify-center rounded-sm"
                   :class="
-                    selectedIds.has(item.id!)
-                      ? 'bg-brand border-[2rpx] border-solid border-brand'
-                      : 'bg-white border-[2rpx] border-solid border-slate-300'
+                    !isEditing && isInquiryCartItem(item)
+                      ? 'bg-slate-100 border-[2rpx] border-solid border-slate-200 opacity-50'
+                      : selectedIds.has(item.id!)
+                        ? 'bg-brand border-[2rpx] border-solid border-brand'
+                        : 'bg-white border-[2rpx] border-solid border-slate-300'
                   "
                 >
                   <TIcon
@@ -539,10 +606,22 @@ function goToProduct(product: ProductResponse | undefined) {
 
                 <view class="flex items-end justify-between mt-2">
                   <text class="text-brand text-base font-bold">
-                    {{ currencySymbol }}{{ (item.productVariant?.price ?? 0).toFixed(2) }}
+                    {{
+                      isInquiryCartItem(item)
+                        ? $t('product.inquiryPrice')
+                        : `${currencySymbol}${(item.productVariant?.price ?? 0).toFixed(2)}`
+                    }}
                   </text>
 
-                  <view class="flex items-center bg-slate-100 rounded-1 overflow-hidden">
+                  <view
+                    v-if="isInquiryCartItem(item)"
+                    class="px-3 py-1 rounded-full bg-brand/10 flex items-center justify-center"
+                    @tap.stop="handleCartInquiry"
+                  >
+                    <text class="text-brand text-xs font-bold">{{ $t('product.inquiry') }}</text>
+                  </view>
+
+                  <view v-else class="flex items-center bg-slate-100 rounded-1 overflow-hidden">
                     <view
                       class="w-7 h-7 flex items-center justify-center"
                       :class="(item.quantity ?? 1) <= 1 ? 'opacity-30' : ''"
@@ -647,6 +726,8 @@ function goToProduct(product: ProductResponse | undefined) {
       :cover-image="skuTargetItem?.productVariant?.imageUrl ?? ''"
       :fallback-cover-image="skuTargetItem?.product?.coverImageUrl ?? ''"
       :price="skuDisplayPrice"
+      :price-label="isSkuInquiry ? t('product.inquiryPrice') : undefined"
+      :show-quantity="!isSkuInquiry"
       :stock="skuSelectedVariant?.stock ?? -1"
       :selected-text="skuSelectedText"
       :spec-definition="skuSpecDefinition"
@@ -661,9 +742,23 @@ function goToProduct(product: ProductResponse | undefined) {
         @tap="confirmSkuChange"
       >
         <text class="text-white text-base font-bold">{{
-          skuSubmitting ? $t('cart.updating') : $t('common.confirm')
+          isSkuInquiry
+            ? $t('product.inquiry')
+            : skuSubmitting
+              ? $t('cart.updating')
+              : $t('common.confirm')
         }}</text>
       </view>
     </SkuSelector>
+
+    <ProductInquirySheet
+      :visible="inquiryVisible"
+      :loading="inquiryLoading"
+      :error="inquiryError"
+      :contacts="inquiryContacts"
+      @close="inquiry.close"
+      @retry="inquiry.inquire"
+      @select="inquiry.openContact"
+    />
   </view>
 </template>

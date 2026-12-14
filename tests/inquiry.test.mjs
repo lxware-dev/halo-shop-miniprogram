@@ -431,3 +431,177 @@ test('an invalid Halo base leaves relative inquiry links in an explicit retryabl
   assert.equal(h.inquiry.loading.value, false);
   h.dispose();
 });
+
+function cartInquiryHarness({ items = [], productData = null } = {}) {
+  const h = inquiryHarness({ getConfig: async () => ({ contacts: [contact] }) });
+  const calls = { adds: [], updates: [], removes: [], navigations: [], toasts: [] };
+  const scope = vue.effectScope();
+  const script = read('../src/pages/cart/index.vue').match(SCRIPT_SETUP_PATTERN)[1];
+  const page = scope.run(() =>
+    evaluate(
+      `${script}\nmodule.exports = { cartItems, selectedIds, isEditing, isAllSelected, totalPrice, skuVisible, skuSelectedSpecs, isSkuInquiry, loadCart, toggleSelect, toggleSelectAll, toggleEditing, changeQuantity, goToCheckout, openSkuSelector, confirmSkuChange, handleCartInquiry };`,
+      {
+        vue,
+        '@dcloudio/uni-app': {
+          onShow() {},
+          onUnload: (callback) => vue.onScopeDispose(callback),
+        },
+        'vue-i18n': { useI18n: () => ({ t: (key) => key }) },
+        '@/api/modules/cart': {
+          cartApi: {
+            getCartItems: async () => structuredClone(items),
+            addCartItem: async (payload) => {
+              calls.adds.push(payload);
+              return { id: 999, ...payload };
+            },
+            updateCartItem: async (id, quantity) => {
+              calls.updates.push({ id, quantity });
+              return { id, quantity };
+            },
+            removeCartItem: async (id) => {
+              calls.removes.push(id);
+            },
+          },
+        },
+        '@/api/modules/product': {
+          productApi: {
+            getProduct: async () => structuredClone(productData),
+          },
+        },
+        '@/config': {
+          useAppConfig: () => ({ business: { maxCartItems: 99, currencySymbol: '¥' } }),
+        },
+        '@/composables/useProductInquiry': { useProductInquiry: () => h.inquiry },
+        '@/helpers/inquiry': helpers,
+        '@/helpers/order': { getSpecText: () => '' },
+        '@/helpers/icon': { ICON_COLOR: {} },
+        '@/helpers/image': { formatImageUrlWithThumbnail: (url) => url },
+        '@/composables/useTabBar': { useTabBar: () => ({ totalHeight: 0 }) },
+        '@/hooks/useInitialLoading': {
+          useInitialLoading: () => ({
+            isInitialLoading: vue.ref(false),
+            showInitialLoading: vue.ref(false),
+            markLoaded() {},
+            reset() {},
+          }),
+        },
+        '@/hooks/useRequest': {
+          sendRequest: (request) => Promise.resolve(request),
+          useQuery: (fn) => ({ loading: vue.ref(false), run: fn }),
+        },
+        '@/hooks/usePullRefresh': { usePagePullRefresh() {} },
+        '@/store': {
+          useCartStore: () => ({
+            syncFromServer() {},
+            clearAll() {},
+            updateQuantity() {},
+            removeItem() {},
+          }),
+          useUserStore: () => ({ isLoggedIn: true }),
+        },
+      },
+      {
+        uni: {
+          showToast: (options) => calls.toasts.push(options.title),
+          navigateTo: (options) => calls.navigations.push(options.url),
+          showModal() {},
+        },
+      },
+    ),
+  );
+  return {
+    ...h,
+    page,
+    cartCalls: calls,
+    dispose: () => {
+      scope.stop();
+      h.dispose();
+    },
+  };
+}
+
+test('cart excludes inquiry items from checkout and blocks quantity changes while allowing edit-mode selection', async () => {
+  const inquiryItem = {
+    id: 1,
+    quantity: 2,
+    product: { id: 10, title: 'Custom' },
+    productVariant: { ...inquiryVariant, price: 0 },
+  };
+  const fixedItem = {
+    id: 2,
+    quantity: 1,
+    product: { id: 10, title: 'Standard' },
+    productVariant: { ...fixedVariant, price: 199 },
+  };
+  const h = cartInquiryHarness({ items: [inquiryItem, fixedItem] });
+  await h.page.loadCart();
+  assert.deepEqual([...h.page.selectedIds.value], [2]);
+  assert.equal(h.page.isAllSelected.value, true);
+  assert.equal(h.page.totalPrice.value, 199);
+
+  h.page.toggleSelect(h.page.cartItems.value[0]);
+  assert.deepEqual([...h.page.selectedIds.value], [2]);
+  assert.equal(h.cartCalls.toasts.at(-1), 'cart.inquiryNotCheckoutable');
+
+  await h.page.changeQuantity(h.page.cartItems.value[0], 1);
+  assert.equal(h.cartCalls.updates.length, 0);
+
+  h.page.toggleEditing();
+  h.page.toggleSelect(h.page.cartItems.value[0]);
+  assert.equal(h.page.selectedIds.value.has(1), true);
+  assert.equal(h.page.totalPrice.value, 199);
+
+  h.page.toggleEditing();
+  assert.equal(h.page.selectedIds.value.has(1), false);
+  h.page.goToCheckout();
+  assert.equal(h.cartCalls.navigations.length, 1);
+  assert.ok(h.cartCalls.navigations[0].includes('cartItemId%22%3A2'));
+  assert.equal(h.cartCalls.navigations[0].includes('cartItemId%22%3A1'), false);
+
+  h.page.selectedIds.value = new Set([1]);
+  h.page.goToCheckout();
+  assert.equal(h.cartCalls.navigations.length, 1);
+  assert.equal(h.cartCalls.toasts.at(-1), 'cart.inquiryNotCheckoutable');
+
+  await h.page.handleCartInquiry();
+  assert.equal(h.inquiry.visible.value, true);
+  assert.equal(h.inquiry.contacts.value.length, 1);
+  h.dispose();
+});
+
+test('cart SKU switch to an inquiry variant opens inquiry without replacing or adding to cart', async () => {
+  const fixedItem = {
+    id: 2,
+    quantity: 1,
+    product: { id: 10, title: 'Mixed Product' },
+    productVariant: fixedVariant,
+  };
+  const h = cartInquiryHarness({
+    items: [fixedItem],
+    productData: {
+      id: 10,
+      productType: 'PHYSICAL',
+      specDefinition: [
+        { id: 's', name: 'Style', values: [{ value: 'Custom' }, { value: 'Standard' }] },
+      ],
+      productVariants: [inquiryVariant, fixedVariant],
+    },
+  });
+  await h.page.loadCart();
+  await h.page.openSkuSelector(h.page.cartItems.value[0]);
+  assert.equal(h.page.skuVisible.value, true);
+  assert.equal(h.page.isSkuInquiry.value, false);
+
+  h.page.skuSelectedSpecs.value = { Style: 'Custom' };
+  assert.equal(h.page.isSkuInquiry.value, true);
+  await h.page.confirmSkuChange();
+  await flush();
+
+  assert.equal(h.page.skuVisible.value, false);
+  assert.equal(h.cartCalls.removes.length, 0);
+  assert.equal(h.cartCalls.adds.length, 0);
+  assert.equal(h.cartCalls.updates.length, 0);
+  assert.equal(h.inquiry.visible.value, true);
+  assert.equal(h.inquiry.contacts.value.length, 1);
+  h.dispose();
+});
