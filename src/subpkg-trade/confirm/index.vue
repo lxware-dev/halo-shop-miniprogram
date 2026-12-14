@@ -16,6 +16,7 @@ import type {
 import { formatImageUrlWithThumbnail } from '@/helpers/image';
 import AppLoadError from '@/components/common/AppLoadError.vue';
 import { useCheckout, CheckoutNotReadyError } from '@/composables/useCheckout';
+import { getCheckoutBusinessDetail } from '@/helpers/checkout';
 
 // From cart: items=[{ cartItemId, quantity }]
 // From buy now: variantId=10&quantity=2
@@ -253,10 +254,15 @@ async function handleSubmit() {
           : `/subpkg-trade/payment/index?orderCode=${orderCode}`,
     });
   } catch (error) {
-    if (!completedOrder.value && !accountChanged.value) {
-      const key = error instanceof CheckoutNotReadyError ? error.reason : 'submitFailed';
-      uni.showToast({ title: t(`checkout.${key}`), icon: 'none' });
+    if (completedOrder.value || accountChanged.value) {
+      return;
     }
+    if (error instanceof CheckoutNotReadyError) {
+      uni.showToast({ title: t(`checkout.${error.reason}`), icon: 'none' });
+      return;
+    }
+    const detail = getCheckoutBusinessDetail(error);
+    uni.showToast({ title: detail ?? t('checkout.submitFailed'), icon: 'none' });
   }
 }
 </script>

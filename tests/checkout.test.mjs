@@ -381,6 +381,7 @@ function confirmationPage(
     '@/utils/format': {},
     '@/helpers/order': {},
     '@/helpers/image': {},
+    '@/helpers/checkout': helper,
     '@/composables/useCheckout': {
       ...checkoutHarness.feature,
       useCheckout: () => checkoutHarness.checkout,
@@ -828,4 +829,32 @@ test('a failed checkout can return to its previous editor with a cart fallback',
   page.page.goModifyCheckout();
   assert.equal(page.calls.backs, 0);
   assert.deepEqual(page.calls.navigations, []);
+});
+
+test('a submit business 400 shows backend detail even when the refreshed quote succeeds', async (t) => {
+  let prepareCount = 0;
+  const priceChangedProblem = {
+    status: 400,
+    title: 'Bad Request',
+    detail: '订单金额已发生变化，请刷新后重试',
+  };
+  const h = checkoutHarness({
+    prepare: async () => {
+      prepareCount += 1;
+      return {
+        ...quote(`quote-${prepareCount}`),
+        calculateResult: { payableAmount: prepareCount === 1 ? 100 : 120 },
+      };
+    },
+    submit: async () => {
+      throw priceChangedProblem;
+    },
+  });
+  t.after(() => h.scope.stop());
+  await h.checkout.initialize(payload);
+  const page = confirmationPage(h);
+  await page.page.handleSubmit();
+  assert.equal(h.checkout.failed.value, false);
+  assert.equal(h.checkout.context.value.calculateResult.payableAmount, 120);
+  assert.deepEqual(page.calls.toasts, [priceChangedProblem.detail]);
 });
