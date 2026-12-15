@@ -605,3 +605,51 @@ test('cart SKU switch to an inquiry variant opens inquiry without replacing or a
   assert.equal(h.inquiry.contacts.value.length, 1);
   h.dispose();
 });
+
+test('inquiry sheet shows WeChat customer service fallback when merchant contacts are empty and service is enabled', () => {
+  const script = read('../src/components/business/ProductInquirySheet.vue').match(
+    SCRIPT_SETUP_PATTERN,
+  )?.[1];
+  assert.ok(script);
+
+  function mountSheet({ contactServiceEnabled, error = null, loading = false, contacts = [] }) {
+    const scope = vue.effectScope();
+    const state = scope.run(() =>
+      evaluate(
+        `${script}\nmodule.exports = { hasWechatContactService, showWechatOnlyState, showLoadError, subtitleText };`,
+        {
+          vue,
+          'vue-i18n': { useI18n: () => ({ t: (key) => key }) },
+          '@/config': { useAppConfig: () => ({ business: { contactServiceEnabled } }) },
+          '@/helpers/image': { formatImageUrl: (url) => url },
+          '@/helpers/icon': { ICON_COLOR: {} },
+        },
+        {
+          defineProps: () => ({ visible: true, loading, error, contacts }),
+          defineEmits: () => () => {},
+        },
+      ),
+    );
+    return { state, dispose: () => scope.stop() };
+  }
+
+  const wxOnly = mountSheet({ contactServiceEnabled: true, error: 'unavailable' });
+  assert.equal(wxOnly.state.hasWechatContactService.value, true);
+  assert.equal(wxOnly.state.showWechatOnlyState.value, true);
+  assert.equal(wxOnly.state.showLoadError.value, false);
+  assert.equal(wxOnly.state.subtitleText.value, 'product.inquiry.subtitleWithService');
+  wxOnly.dispose();
+
+  const wxLoadError = mountSheet({ contactServiceEnabled: true, error: 'loadFailed' });
+  assert.equal(wxLoadError.state.hasWechatContactService.value, true);
+  assert.equal(wxLoadError.state.showWechatOnlyState.value, false);
+  assert.equal(wxLoadError.state.showLoadError.value, true);
+  wxLoadError.dispose();
+
+  const noWx = mountSheet({ contactServiceEnabled: false, error: 'unavailable' });
+  assert.equal(noWx.state.hasWechatContactService.value, false);
+  assert.equal(noWx.state.showWechatOnlyState.value, false);
+  assert.equal(noWx.state.showLoadError.value, true);
+  assert.equal(noWx.state.subtitleText.value, 'product.inquiry.subtitle');
+  noWx.dispose();
+});
