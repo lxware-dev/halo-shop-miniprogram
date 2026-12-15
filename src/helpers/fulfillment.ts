@@ -25,6 +25,7 @@ const LABEL_STATUS_KEYS: Record<NonNullable<FulfillmentLabelResponse['status']>,
 
 export interface ShippingRecord {
   key: string;
+  status?: FulfillmentUcResponse['status'];
   statusKey: string;
   completedAt?: string;
   items: FulfillmentItemResponse[];
@@ -48,6 +49,7 @@ export function getShippingRecords(
     .filter((fulfillment) => fulfillment.type === 'SHIPPING')
     .map((fulfillment, index) => ({
       key: `shipping-${index}`,
+      status: fulfillment.status,
       statusKey: getFulfillmentStatusKey(fulfillment.status),
       completedAt: fulfillment.completedAt,
       // Items belong to the fulfillment. The API does not associate them with individual labels.

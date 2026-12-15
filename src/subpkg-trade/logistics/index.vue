@@ -42,12 +42,23 @@ onLoad((options) => {
 
 usePagePullRefresh(loadRecords);
 
-function copyTrackingNumber(trackingNumber: string) {
+function copyText(value: string) {
   uni.setClipboardData({
-    data: trackingNumber,
+    data: value,
     success: () => uni.showToast({ title: t('logistics.copied'), icon: 'none' }),
     fail: () => uni.showToast({ title: t('order.actionFailed'), icon: 'none' }),
   });
+}
+
+function copyOrderCode() {
+  if (!orderCode.value) {
+    return;
+  }
+  copyText(orderCode.value);
+}
+
+function copyTrackingNumber(trackingNumber: string) {
+  copyText(trackingNumber);
 }
 
 function openTrackingUrl(label: FulfillmentLabelResponse) {
@@ -57,20 +68,40 @@ function openTrackingUrl(label: FulfillmentLabelResponse) {
 
 <template>
   <view class="min-h-screen bg-bg-page px-3 pt-3 pb-safe-sm">
-    <view class="flex items-center justify-between gap-3 px-1 mb-3">
-      <view class="min-w-0 flex-1">
-        <text class="text-xs text-slate-500">{{ t('order.code') }}</text>
-        <text class="block text-sm text-slate-950 mt-1 break-all">{{ orderCode || '—' }}</text>
-      </view>
-      <view
-        v-if="orderCode"
-        class="shrink-0 rounded-1.5 border border-solid border-slate-200 bg-white px-3 py-2"
-        :class="{ 'opacity-50': loading }"
-        @tap="loadRecords"
-      >
-        <text class="text-xs text-slate-600">
-          {{ loading ? t('common.loading') : t('logistics.refresh') }}
+    <view class="bg-white rounded-2 p-4 shadow-card mb-3">
+      <view class="flex items-center justify-between gap-3">
+        <text class="text-sm font-semibold text-slate-950">
+          {{ t('logistics.overviewTitle') }}
         </text>
+        <view
+          v-if="orderCode"
+          role="button"
+          class="flex items-center justify-center shrink-0 pl-2"
+          :class="{ 'opacity-50': loading }"
+          @tap="loadRecords"
+        >
+          <text class="text-xs font-medium text-brand">
+            {{ loading ? t('common.loading') : t('logistics.refresh') }}
+          </text>
+        </view>
+      </view>
+
+      <view
+        class="mt-3 pt-3 border-0 border-t border-solid border-slate-100 flex items-center justify-between gap-3"
+      >
+        <view class="min-w-0 flex-1">
+          <text class="text-xs text-slate-400">{{ t('order.code') }}</text>
+          <text class="block font-mono text-xs text-slate-700 mt-1 break-all">
+            {{ orderCode || '—' }}
+          </text>
+        </view>
+        <view
+          v-if="orderCode"
+          class="shrink-0 rounded-full bg-slate-100 px-3 py-1"
+          @tap="copyOrderCode"
+        >
+          <text class="text-xs text-slate-600">{{ t('common.copy') }}</text>
+        </view>
       </view>
     </view>
 
@@ -88,19 +119,27 @@ function openTrackingUrl(label: FulfillmentLabelResponse) {
         @open-tracking-url="openTrackingUrl"
       />
     </view>
-    <view v-else class="flex flex-col items-center justify-center py-20 gap-3">
+    <view
+      v-else
+      class="bg-white rounded-2 shadow-card flex flex-col items-center justify-center py-16 gap-3"
+    >
       <TIcon name="car" v-bind="{ size: '80rpx', color: ICON_COLOR.subtle }" />
       <text class="text-sm text-slate-400">
         {{ orderCode ? t('logistics.empty') : t('logistics.invalidOrder') }}
       </text>
     </view>
 
-    <AppContactButton
-      v-if="contactServiceEnabled"
-      class="flex items-center justify-center gap-2 py-4 mt-3"
-    >
-      <TIcon name="service" v-bind="{ size: '28rpx', color: ICON_COLOR.muted }" />
-      <text class="text-sm text-slate-500">{{ t('logistics.contactService') }}</text>
-    </AppContactButton>
+    <view v-if="contactServiceEnabled" class="flex justify-center mt-5">
+      <AppContactButton>
+        <view
+          class="inline-flex items-center justify-center gap-1.5 rounded-full bg-white px-5 py-2.5 shadow-card"
+        >
+          <TIcon name="service" v-bind="{ size: '28rpx', color: ICON_COLOR.default }" />
+          <text class="text-xs font-medium text-slate-700">
+            {{ t('logistics.contactService') }}
+          </text>
+        </view>
+      </AppContactButton>
+    </view>
   </view>
 </template>
