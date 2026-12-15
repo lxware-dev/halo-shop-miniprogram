@@ -114,7 +114,6 @@ const enUS = {
   'checkout.issueTag.insufficientStock': 'Low stock',
   'checkout.issueTag.exceedsMaxPerOrder': 'Limit reached',
   'checkout.issueTag.exceedsMaxPerUser': 'Limit reached',
-  'checkout.issueTag.blocked': 'Unavailable',
   'checkout.issueItem.unavailable': 'This item is unavailable',
   'checkout.issueItem.inquiry': 'Contact sales to order',
   'checkout.issueItem.outOfStock': 'Out of stock',

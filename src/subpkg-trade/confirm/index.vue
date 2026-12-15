@@ -281,6 +281,13 @@ async function handleRefreshCheckout() {
   }
 }
 
+async function handleSyncAddress() {
+  const ok = await syncAddress();
+  if (!ok && !context.value && lastCreatePayload && !accountChanged.value) {
+    await hydrateFallbackPreview(lastCreatePayload, lastBuyNowProductId);
+  }
+}
+
 onShow(() => {
   if (!guardCurrentPageAccess()) {
     return;
@@ -288,7 +295,7 @@ onShow(() => {
   if (!hasInitialized.value || loading.value || syncingContext.value || checkoutLocked.value) {
     return;
   }
-  void syncAddress();
+  void handleSyncAddress();
 });
 
 const displayItems = computed<CheckoutPreviewItem[]>(() => {
@@ -341,20 +348,14 @@ const pricingFailureText = computed(() => {
 });
 
 function isItemHighlighted(entry: DisplayItemEntry): boolean {
-  if (entry.issue) {
-    return true;
-  }
-  if (!pricingFailed.value || checkoutLocked.value) {
-    return false;
-  }
-  return explicitIssueEntries.value.length === 0 && displayItemEntries.value.length === 1;
+  return Boolean(entry.issue);
 }
 
 function getItemBadgeText(entry: DisplayItemEntry): string {
-  if (entry.issue) {
-    return t(`checkout.issueTag.${entry.issue.code}`);
+  if (!entry.issue) {
+    return '';
   }
-  return t('checkout.issueTag.blocked');
+  return t(`checkout.issueTag.${entry.issue.code}`);
 }
 
 function getItemIssueText(entry: DisplayItemEntry): string {

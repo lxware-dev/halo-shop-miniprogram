@@ -1050,3 +1050,37 @@ test('cart prepare rejection hydrates all cart items and highlights only the off
   assert.equal(page.page.isItemHighlighted(blockedEntry), true);
   assert.equal(page.page.pricingFailureText.value, '零元限购实物 最多购买 3 件');
 });
+
+test('network or non-item reprice failures do not falsely mark a valid single item as blocked', async (t) => {
+  let fail = false;
+  const h = checkoutHarness({
+    prepare: async (input) => {
+      if (fail) {
+        throw new Error('Network timeout');
+      }
+      return {
+        ...quote('valid-quote', 99, input.selectedAddressId),
+        items: [
+          {
+            product: { id: 1, title: '耳机', status: 'PUBLISHED' },
+            productVariant: { id: 7, price: 99, status: 'PUBLISHED', trackInventory: false },
+            price: 99,
+            quantity: 1,
+          },
+        ],
+      };
+    },
+  });
+  t.after(() => h.scope.stop());
+  const page = confirmationPage(h);
+  await h.checkout.initialize(payload);
+  assert.equal(page.page.displayItemEntries.value.length, 1);
+  assert.equal(page.page.isItemHighlighted(page.page.displayItemEntries.value[0]), false);
+
+  fail = true;
+  await h.checkout.selectAddress({ id: 2 });
+  assert.equal(h.checkout.failed.value, true);
+  assert.equal(h.checkout.failureDetail.value, null);
+  assert.equal(page.page.isItemHighlighted(page.page.displayItemEntries.value[0]), false);
+  assert.equal(page.page.pricingFailureText.value, 'checkout.pricingFailed');
+});

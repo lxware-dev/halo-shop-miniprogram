@@ -114,7 +114,6 @@ const zhCN = {
   'checkout.issueTag.insufficientStock': '库存不足',
   'checkout.issueTag.exceedsMaxPerOrder': '超出限购',
   'checkout.issueTag.exceedsMaxPerUser': '超出限购',
-  'checkout.issueTag.blocked': '暂不可结算',
   'checkout.issueItem.unavailable': '商品暂不可购买',
   'checkout.issueItem.inquiry': '仅支持询价，暂不可结算',
   'checkout.issueItem.outOfStock': '暂时缺货',
