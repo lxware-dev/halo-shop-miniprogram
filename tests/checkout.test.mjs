@@ -354,9 +354,18 @@ test('explicit creation rejection refreshes pricing before permitting a retry', 
 
 function confirmationPage(
   checkoutHarness,
-  { redirectThrows = false, pageDepth = 1, backFails = false } = {},
+  {
+    redirectThrows = false,
+    pageDepth = 1,
+    backFails = false,
+    getProduct,
+    getCartItems,
+    cartItems = [],
+    translate,
+  } = {},
 ) {
   const calls = { navigations: [], redirects: [], toasts: [], backs: 0 };
+  let load;
   let show;
   const source = readFileSync(
     new URL('../src/subpkg-trade/confirm/index.vue', import.meta.url),
@@ -366,12 +375,18 @@ function confirmationPage(
   const dependencies = {
     vue,
     '@dcloudio/uni-app': {
-      onLoad() {},
+      onLoad: (callback) => {
+        load = callback;
+      },
       onShow: (callback) => {
         show = callback;
       },
     },
-    'vue-i18n': { useI18n: () => ({ t: (key) => key }) },
+    'vue-i18n': {
+      useI18n: () => ({
+        t: (key, params) => (translate ? translate(key, params) : key),
+      }),
+    },
     '@/config': { useAppConfig: () => ({ business: {} }) },
     '@/helpers/auth': {
       guardCurrentPageAccess: () => true,
@@ -381,6 +396,18 @@ function confirmationPage(
     '@/utils/format': {},
     '@/helpers/order': {},
     '@/helpers/image': {},
+    '@/api/modules/product': {
+      productApi: {
+        getProduct: (id, options) => (getProduct ? getProduct(id, options) : Promise.resolve(null)),
+      },
+    },
+    '@/api/modules/cart': {
+      cartApi: {
+        getCartItems: () => (getCartItems ? getCartItems() : Promise.resolve(cartItems)),
+      },
+    },
+    '@/hooks/useRequest': { sendRequest: async (result) => result },
+    '@/store': { useCartStore: () => ({ items: cartItems }) },
     '@/helpers/checkout': helper,
     '@/composables/useCheckout': {
       ...checkoutHarness.feature,
@@ -389,7 +416,7 @@ function confirmationPage(
   };
   runInNewContext(
     ts.transpileModule(
-      `${source}\nmodule.exports = { handleSubmit, goSelectAddress, goModifyCheckout, pricingFailureText, loading, hasInitialized };`,
+      `${source}\nmodule.exports = { handleSubmit, goSelectAddress, goModifyCheckout, handleRefreshCheckout, pricingFailureText, displayItemEntries, isItemHighlighted, getItemBadgeText, getItemIssueText, loading, hasInitialized };`,
       {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
       },
@@ -418,7 +445,12 @@ function confirmationPage(
   );
   module.exports.loading.value = false;
   module.exports.hasInitialized.value = true;
-  return { page: module.exports, calls, onShow: () => show() };
+  return {
+    page: module.exports,
+    calls,
+    onLoad: (options) => load(options),
+    onShow: () => show(),
+  };
 }
 
 for (const redirectThrows of [false, true]) {
@@ -857,4 +889,164 @@ test('a submit business 400 shows backend detail even when the refreshed quote s
   assert.equal(h.checkout.failed.value, false);
   assert.equal(h.checkout.context.value.calculateResult.payableAmount, 120);
   assert.deepEqual(page.calls.toasts, [priceChangedProblem.detail]);
+});
+
+test('resolveCheckoutItemIssue derives concise structured issues without parsing error prose', () => {
+  assert.deepEqual(
+    {
+      ...helper.resolveCheckoutItemIssue({
+        product: { title: 'Draft', status: 'DRAFT' },
+        productVariant: { status: 'PUBLISHED' },
+        quantity: 1,
+      }),
+    },
+    { code: 'unavailable' },
+  );
+  assert.deepEqual(
+    {
+      ...helper.resolveCheckoutItemIssue({
+        product: { title: 'Quote', status: 'PUBLISHED' },
+        productVariant: { status: 'PUBLISHED', pricingType: 'INQUIRY' },
+        quantity: 1,
+      }),
+    },
+    { code: 'inquiry' },
+  );
+  assert.deepEqual(
+    {
+      ...helper.resolveCheckoutItemIssue({
+        product: { title: 'Empty', status: 'PUBLISHED' },
+        productVariant: { status: 'PUBLISHED', trackInventory: true, stock: 0 },
+        quantity: 1,
+      }),
+    },
+    { code: 'outOfStock' },
+  );
+  assert.deepEqual(
+    {
+      ...helper.resolveCheckoutItemIssue({
+        product: { title: 'Low', status: 'PUBLISHED' },
+        productVariant: { status: 'PUBLISHED', trackInventory: true, stock: 2 },
+        quantity: 4,
+      }),
+    },
+    { code: 'insufficientStock', limit: 2 },
+  );
+  assert.deepEqual(
+    {
+      ...helper.resolveCheckoutItemIssue({
+        product: { title: 'Limited', status: 'PUBLISHED' },
+        productVariant: { status: 'PUBLISHED', trackInventory: false, maxPerOrder: 3 },
+        quantity: 4,
+      }),
+    },
+    { code: 'exceedsMaxPerOrder', limit: 3 },
+  );
+  assert.deepEqual(
+    {
+      ...helper.resolveCheckoutItemIssue({
+        product: { title: 'PerUser', status: 'PUBLISHED' },
+        productVariant: { status: 'PUBLISHED', maxPerOrder: 10, maxPerUser: 5 },
+        quantity: 6,
+      }),
+    },
+    { code: 'exceedsMaxPerUser', limit: 5 },
+  );
+  assert.equal(
+    helper.resolveCheckoutItemIssue({
+      product: { title: 'Valid', status: 'PUBLISHED' },
+      productVariant: { status: 'PUBLISHED', trackInventory: true, stock: 10, maxPerOrder: 5 },
+      quantity: 2,
+    }),
+    null,
+  );
+});
+
+test('buy-now prepare rejection hydrates product preview and formats concise product-name reason without raw ID', async (t) => {
+  const h = checkoutHarness({
+    prepare: async () => {
+      throw Object.assign(new Error('Limit exceeded'), {
+        status: 400,
+        detail: 'ID 为 79 的产品规格单笔订单最多购买 3 件。',
+      });
+    },
+  });
+  t.after(() => h.scope.stop());
+  const page = confirmationPage(h, {
+    getProduct: async () => ({
+      id: 20,
+      title: '零元限购实物',
+      status: 'PUBLISHED',
+      productVariants: [
+        { id: 79, price: 0, status: 'PUBLISHED', trackInventory: false, maxPerOrder: 3 },
+      ],
+    }),
+    translate: (key, params) => {
+      if (key === 'checkout.issueBanner.exceedsMaxPerOrder') {
+        return `${params.name} 最多购买 ${params.limit} 件`;
+      }
+      if (key === 'checkout.issueItem.exceedsMaxPerOrder') {
+        return `最多购买 ${params.limit} 件`;
+      }
+      return key;
+    },
+  });
+  await page.onLoad({ variantId: '79', quantity: '4', productId: '20' });
+  assert.equal(page.page.displayItemEntries.value.length, 1);
+  assert.equal(page.page.isItemHighlighted(page.page.displayItemEntries.value[0]), true);
+  assert.equal(page.page.getItemIssueText(page.page.displayItemEntries.value[0]), '最多购买 3 件');
+  assert.equal(page.page.pricingFailureText.value, '零元限购实物 最多购买 3 件');
+  assert.equal(page.page.pricingFailureText.value.includes('79'), false);
+});
+
+test('cart prepare rejection hydrates all cart items and highlights only the offending item', async (t) => {
+  const h = checkoutHarness({
+    prepare: async () => {
+      throw Object.assign(new Error('Limit exceeded'), {
+        status: 400,
+        detail: 'ID 为 79 的产品规格单笔订单最多购买 3 件。',
+      });
+    },
+  });
+  t.after(() => h.scope.stop());
+  const page = confirmationPage(h, {
+    getCartItems: async () => [
+      {
+        id: 101,
+        quantity: 1,
+        product: { id: 10, title: '效率模板包 Pro', status: 'PUBLISHED' },
+        productVariant: { id: 60, price: 89, status: 'PUBLISHED', trackInventory: false },
+      },
+      {
+        id: 102,
+        quantity: 4,
+        product: { id: 20, title: '零元限购实物', status: 'PUBLISHED' },
+        productVariant: {
+          id: 79,
+          price: 0,
+          status: 'PUBLISHED',
+          trackInventory: false,
+          maxPerOrder: 3,
+        },
+      },
+    ],
+    translate: (key, params) => {
+      if (key === 'checkout.issueBanner.exceedsMaxPerOrder') {
+        return `${params.name} 最多购买 ${params.limit} 件`;
+      }
+      return key;
+    },
+  });
+  await page.onLoad({
+    items: encodeURIComponent(
+      JSON.stringify([
+        { cartItemId: 101, quantity: 1 },
+        { cartItemId: 102, quantity: 4 },
+      ]),
+    ),
+  });
+  const [normalEntry, blockedEntry] = page.page.displayItemEntries.value;
+  assert.equal(page.page.isItemHighlighted(normalEntry), false);
+  assert.equal(page.page.isItemHighlighted(blockedEntry), true);
+  assert.equal(page.page.pricingFailureText.value, '零元限购实物 最多购买 3 件');
 });

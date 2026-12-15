@@ -1,8 +1,10 @@
 import type {
   CheckoutContextResponse,
+  CheckoutItemResponse,
   MpCheckoutSubmitRequest,
   OrderCreateResponse,
   PrepareCheckoutRequest,
+  SpecValuePayload,
 } from '@halo-dev/api-client';
 
 export class CheckoutAccountChangedError extends Error {
@@ -15,6 +17,47 @@ export class CheckoutSubmissionUncertainError extends Error {
   constructor() {
     super('Checkout submission result is uncertain');
   }
+}
+
+export interface CheckoutProductMeta {
+  title?: string;
+  status?: string;
+  coverImageUrl?: string;
+}
+
+export interface CheckoutVariantMeta {
+  id?: number;
+  imageUrl?: string;
+  price?: number;
+  specValues?: SpecValuePayload[];
+  shippingRequired?: boolean;
+  status?: string;
+  pricingType?: string;
+  trackInventory?: boolean;
+  stock?: number;
+  maxPerOrder?: number;
+  maxPerUser?: number;
+}
+
+export type CheckoutItemIssueCode =
+  | 'unavailable'
+  | 'inquiry'
+  | 'outOfStock'
+  | 'insufficientStock'
+  | 'exceedsMaxPerOrder'
+  | 'exceedsMaxPerUser';
+
+export interface CheckoutItemIssue {
+  code: CheckoutItemIssueCode;
+  limit?: number;
+}
+
+export interface CheckoutPreviewItem {
+  key: string;
+  product?: CheckoutProductMeta;
+  productVariant?: CheckoutVariantMeta;
+  price?: number;
+  quantity: number;
 }
 
 /** Only a structured client rejection can provide a user-facing business reason. */
@@ -30,6 +73,67 @@ export function getCheckoutBusinessDetail(error: unknown): string | null {
     return null;
   }
   return error.detail.trim() || null;
+}
+
+/**
+ * Evaluate explicit product and variant availability rules for a checkout line item.
+ *
+ * Uses only structured domain fields returned by Halo ecommerce APIs rather than parsing error prose.
+ */
+export function resolveCheckoutItemIssue(item: {
+  product?: CheckoutProductMeta | null;
+  productVariant?: CheckoutVariantMeta | null;
+  quantity?: number | null;
+}): CheckoutItemIssue | null {
+  const product = item.product;
+  const variant = item.productVariant;
+  const quantity = item.quantity ?? 0;
+
+  const productUnavailable = Boolean(product?.status && product.status !== 'PUBLISHED');
+  const variantUnavailable = Boolean(variant?.status && variant.status !== 'PUBLISHED');
+  if (productUnavailable || variantUnavailable) {
+    return { code: 'unavailable' };
+  }
+  if (variant?.pricingType === 'INQUIRY') {
+    return { code: 'inquiry' };
+  }
+  if (variant?.trackInventory && typeof variant.stock === 'number') {
+    if (variant.stock <= 0) {
+      return { code: 'outOfStock' };
+    }
+    if (quantity > variant.stock) {
+      return { code: 'insufficientStock', limit: variant.stock };
+    }
+  }
+  if (
+    typeof variant?.maxPerOrder === 'number' &&
+    variant.maxPerOrder > 0 &&
+    quantity > variant.maxPerOrder
+  ) {
+    return { code: 'exceedsMaxPerOrder', limit: variant.maxPerOrder };
+  }
+  if (
+    typeof variant?.maxPerUser === 'number' &&
+    variant.maxPerUser > 0 &&
+    quantity > variant.maxPerUser
+  ) {
+    return { code: 'exceedsMaxPerUser', limit: variant.maxPerUser };
+  }
+  return null;
+}
+
+/** Convert a prepared server item into the shared preview display shape. */
+export function toCheckoutPreviewItem(
+  item: CheckoutItemResponse,
+  index: number,
+): CheckoutPreviewItem {
+  return {
+    key: `ctx-${item.productVariant?.id ?? index}-${index}`,
+    product: item.product as CheckoutProductMeta | undefined,
+    productVariant: item.productVariant as CheckoutVariantMeta | undefined,
+    price: item.price,
+    quantity: item.quantity ?? 1,
+  };
 }
 
 export interface CheckoutRequest {
