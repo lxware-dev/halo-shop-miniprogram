@@ -4,6 +4,7 @@ import { onLoad, onUnload } from '@dcloudio/uni-app';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
 import { useI18n } from 'vue-i18n';
 import { guardCurrentPageAccess } from '@/helpers/auth';
+import { canPayNow } from '@/helpers/order';
 import { usePaymentResult } from '@/composables/usePaymentResult';
 import { ICON_COLOR } from '@/helpers/icon';
 import { getCurrencySymbol, formatPriceByLocale } from '@/utils/format';
@@ -16,6 +17,15 @@ const amount = computed(() => order.value?.totalAmount ?? 0);
 const currencySymbol = getCurrencySymbol();
 const isSuccess = computed(() => result.value === 'success');
 const isPending = computed(() => result.value === 'pending');
+const canRetryPay = computed(() => {
+  if (result.value !== 'fail' || !orderCode.value) {
+    return false;
+  }
+  if (!order.value) {
+    return true;
+  }
+  return canPayNow(order.value);
+});
 const resultTitle = computed(() => t(`paymentResult.${result.value}`));
 const resultDescription = computed(() =>
   t(
@@ -28,7 +38,10 @@ const primaryActionText = computed(() => {
   if (isPending.value) {
     return t(checking.value ? 'paymentResult.checking' : 'paymentResult.checkAgain');
   }
-  return t(isSuccess.value ? 'paymentResult.viewOrder' : 'paymentResult.retryPay');
+  if (canRetryPay.value) {
+    return t('paymentResult.retryPay');
+  }
+  return t('paymentResult.viewOrder');
 });
 const formattedAmount = computed(() => formatPriceByLocale(amount.value, locale.value));
 
@@ -47,12 +60,29 @@ function checkResult() {
   return check(orderCode.value, sessionCode.value || undefined);
 }
 
+function goToPayment() {
+  if (!orderCode.value) {
+    goToOrderDetail();
+    return;
+  }
+  uni.redirectTo({
+    url: `/subpkg-trade/payment/index?orderCode=${encodeURIComponent(orderCode.value)}`,
+  });
+}
+
 function handlePrimaryAction() {
+  if (checking.value) {
+    return;
+  }
   if (isPending.value) {
     void checkResult();
-  } else {
-    goToOrderDetail();
+    return;
   }
+  if (canRetryPay.value) {
+    goToPayment();
+    return;
+  }
+  goToOrderDetail();
 }
 
 function goToOrderDetail() {
@@ -120,7 +150,7 @@ function goHome() {
         </view>
 
         <view
-          v-if="isPending"
+          v-if="isPending || canRetryPay"
           class="flex items-center justify-center bg-white border border-solid border-slate-200 rounded-2 py-3.5 w-full"
           @tap="goToOrderDetail"
         >

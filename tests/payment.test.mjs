@@ -417,9 +417,10 @@ test('the result page ignores a success URL flag and queries backend status', as
           'vue-i18n': { useI18n: () => ({ t: (key) => key, locale: vue.ref('zh-CN') }) },
           '@tdesign/uniapp/icon/icon.vue': {},
           '@/helpers/auth': { guardCurrentPageAccess: () => true },
+          '@/helpers/order': orderHelpers,
           '@/composables/usePaymentResult': { usePaymentResult: () => h.resultPage },
           '@/helpers/icon': { ICON_COLOR: {} },
-          '@/utils/format': { getCurrencySymbol: () => '¥' },
+          '@/utils/format': { getCurrencySymbol: () => '¥', formatPriceByLocale: (v) => String(v) },
         })[name],
     },
   );
@@ -524,4 +525,87 @@ test('getPaymentMethods encodes orderCode path segments safely', () => {
   assert.deepEqual(requestedPaths, [
     '/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/order%2F1%3Ffoo%3Dbar%23baz/payment-methods',
   ]);
+});
+
+test('payment result retries payment when order remains payable and opens order detail when cancelled', async () => {
+  function mountResultPage(h) {
+    let onLoad;
+    const redirects = [];
+    const source = readFileSync(
+      new URL('../src/subpkg-trade/payment-result/index.vue', import.meta.url),
+      'utf8',
+    );
+    const script = source.match(SCRIPT_SETUP_PATTERN)?.[1];
+    assert.ok(script);
+    const module = { exports: {} };
+    const scope = vue.effectScope();
+    const state = scope.run(() => {
+      runInNewContext(
+        ts.transpileModule(
+          `${script}\nmodule.exports = { primaryActionText, canRetryPay, handlePrimaryAction };`,
+          {
+            compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+          },
+        ).outputText,
+        {
+          module,
+          exports: module.exports,
+          require: (name) =>
+            ({
+              vue,
+              '@dcloudio/uni-app': {
+                onLoad: (callback) => {
+                  onLoad = callback;
+                },
+                onUnload() {},
+              },
+              'vue-i18n': { useI18n: () => ({ t: (key) => key, locale: vue.ref('zh-CN') }) },
+              '@tdesign/uniapp/icon/icon.vue': {},
+              '@/helpers/auth': { guardCurrentPageAccess: () => true },
+              '@/helpers/order': orderHelpers,
+              '@/composables/usePaymentResult': { usePaymentResult: () => h.resultPage },
+              '@/helpers/icon': { ICON_COLOR: {} },
+              '@/utils/format': {
+                getCurrencySymbol: () => '¥',
+                formatPriceByLocale: (v) => String(v),
+              },
+            })[name],
+          uni: {
+            redirectTo: ({ url }) => redirects.push(url),
+            switchTab() {},
+          },
+        },
+      );
+      return module.exports;
+    });
+    return { state, redirects, onLoad, stop: () => scope.stop() };
+  }
+
+  const payableFail = harness({
+    getOrder: async () => pendingOrder,
+    getStatus: async () => 'FAILED',
+  });
+  const mountedPayable = mountResultPage(payableFail);
+  await mountedPayable.onLoad({ orderCode: 'order/1', sessionCode: 'session-1' });
+  assert.equal(mountedPayable.state.canRetryPay.value, true);
+  assert.equal(mountedPayable.state.primaryActionText.value, 'paymentResult.retryPay');
+  mountedPayable.state.handlePrimaryAction();
+  assert.deepEqual(mountedPayable.redirects, ['/subpkg-trade/payment/index?orderCode=order%2F1']);
+  mountedPayable.stop();
+  payableFail.dispose();
+
+  const cancelledFail = harness({
+    getOrder: async () => ({ ...pendingOrder, status: 'CANCELLED', paymentStatus: 'CANCELLED' }),
+    getStatus: async () => 'CANCELLED',
+  });
+  const mountedCancelled = mountResultPage(cancelledFail);
+  await mountedCancelled.onLoad({ orderCode: 'order/1', sessionCode: 'session-1' });
+  assert.equal(mountedCancelled.state.canRetryPay.value, false);
+  assert.equal(mountedCancelled.state.primaryActionText.value, 'paymentResult.viewOrder');
+  mountedCancelled.state.handlePrimaryAction();
+  assert.deepEqual(mountedCancelled.redirects, [
+    '/subpkg-trade/order-detail/index?orderCode=order%2F1',
+  ]);
+  mountedCancelled.stop();
+  cancelledFail.dispose();
 });
