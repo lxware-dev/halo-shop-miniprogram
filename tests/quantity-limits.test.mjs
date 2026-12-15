@@ -205,7 +205,7 @@ async function productHarness(variants = [variant()], productData = product(vari
           navigateTo: (input) => calls.navigations.push(input.url),
         },
       },
-      'module.exports = { productId, loadProduct, quantity, selectedSpecs, selectedVariant, quantityLimit, isVariantAvailable, disabledSpecValues, handleAddToCart, handleBuyNow };',
+      'module.exports = { productId, loadProduct, quantity, selectedSpecs, selectedVariant, selectedSpecText, hasConfirmedSelection, selectionRowText, quantityLimit, isVariantAvailable, disabledSpecValues, handleAddToCart, handleBuyNow };',
     ),
   );
   page.productId.value = data.value.id;
@@ -879,4 +879,27 @@ test('clicking an already-selected single spec clears the selection too', () => 
   assert.equal(h.emitted.at(-1).name, 'update:selectedSpecs');
   assert.equal(Object.keys(h.emitted.at(-1).value).length, 0);
   h.stop();
+});
+
+test('single-variant products without spec definitions omit empty spec text and display selected quantity', async () => {
+  const singleVariant = variant({ specValues: [] });
+  const h = await productHarness([singleVariant], {
+    id: 20,
+    productVariants: [singleVariant],
+    specDefinition: [],
+  });
+  h.page.quantity.value = 3;
+  assert.equal(h.page.selectedSpecText.value, '');
+  assert.equal(h.page.hasConfirmedSelection.value, true);
+  assert.equal(h.page.selectionRowText.value, 'product.quantityCount:{"count":3}');
+  h.stop();
+
+  const multi = await productHarness();
+  assert.equal(multi.page.selectedSpecText.value, 'Size: S');
+  assert.equal(multi.page.selectionRowText.value, 'Size: S，product.quantityCount:{"count":1}');
+  multi.page.selectedSpecs.value = {};
+  assert.equal(multi.page.selectedSpecText.value, '');
+  assert.equal(multi.page.hasConfirmedSelection.value, false);
+  assert.equal(multi.page.selectionRowText.value, 'product.chooseSpec');
+  multi.stop();
 });

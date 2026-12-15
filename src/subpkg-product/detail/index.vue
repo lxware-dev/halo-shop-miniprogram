@@ -218,19 +218,36 @@ onShareAppMessage(() => createShareAppMessage());
 onShareTimeline(() => createShareTimeline());
 
 const currentImage = ref(0);
+const showSpecPanel = ref(false);
+const quantity = ref(1);
+const hasSpecDefinitions = computed(() => Boolean(product.value?.specDefinition?.length));
+
 /**
- * Text description of selected specs (used for list rows)
+ * Text description of selected specs (empty when no specs are selected or product has no specs)
  */
 const selectedSpecText = computed(() => {
   const entries = Object.entries(selectedSpecs.value).filter(([, v]) => v);
   if (!entries.length) {
-    return t('product.selectSpec');
+    return '';
   }
   return entries.map(([k, v]) => `${k}: ${v}`).join('，');
 });
 
-const showSpecPanel = ref(false);
-const quantity = ref(1);
+const hasConfirmedSelection = computed(
+  () => Boolean(selectedSpecText.value) || !hasSpecDefinitions.value,
+);
+
+const selectionRowText = computed(() => {
+  const quantityText = t('product.quantityCount', { count: quantity.value });
+  if (selectedSpecText.value) {
+    return `${selectedSpecText.value}，${quantityText}`;
+  }
+  if (hasSpecDefinitions.value) {
+    return t('product.chooseSpec');
+  }
+  return quantityText;
+});
+
 const quantityLimit = computed(() => getQuantityLimit(selectedVariant.value));
 watch(
   quantityLimit,
@@ -425,15 +442,18 @@ function onBannerChange(e: { detail: { current: number } }) {
       </view>
     </view>
 
-    <view class="bg-white mt-2 px-4">
+    <view v-if="!isExternalProduct || hasSpecDefinitions" class="bg-white mt-2 px-4">
       <view
         v-if="!isExternalProduct"
-        class="flex items-center justify-between py-4 border-0 border-b-1 border-slate-100 border-solid"
+        class="flex items-center justify-between py-4"
+        :class="hasSpecDefinitions ? 'border-0 border-b-1 border-slate-100 border-solid' : ''"
         @tap="showSpecPanel = true"
       >
         <view class="flex items-center gap-2">
-          <text class="text-slate-400 text-sm">{{ $t('product.selectLabel') }}</text>
-          <text class="text-slate-950 text-sm font-medium">{{ selectedSpecText }}</text>
+          <text class="text-slate-400 text-sm">
+            {{ hasConfirmedSelection ? $t('product.selectedLabel') : $t('product.selectLabel') }}
+          </text>
+          <text class="text-slate-950 text-sm font-medium">{{ selectionRowText }}</text>
         </view>
         <TIcon name="chevron-right" v-bind="{ size: '28rpx', color: ICON_COLOR.muted }" />
       </view>
