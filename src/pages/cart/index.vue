@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, shallowRef, computed, watch } from 'vue';
 import { onShow, onUnload } from '@dcloudio/uni-app';
 import { useI18n } from 'vue-i18n';
 import AppLoading from '@/components/common/AppLoading.vue';
@@ -11,6 +11,7 @@ import { productApi } from '@/api/modules/product';
 import { useAppConfig } from '@/config';
 import { useProductInquiry } from '@/composables/useProductInquiry';
 import { isInquiryVariant } from '@/helpers/inquiry';
+import type { ContactMessageCard } from '@/helpers/inquiry';
 import { getSpecText } from '@/helpers/order';
 import type {
   CartItemResponse,
@@ -43,11 +44,25 @@ const {
 } = inquiry;
 onUnload(inquiry.dispose);
 
+const inquiryMessageCard = shallowRef<ContactMessageCard | undefined>(undefined);
+
 function isInquiryCartItem(item: CartItemResponse): boolean {
   return isInquiryVariant(item.productVariant);
 }
 
-function handleCartInquiry() {
+function handleCartInquiry(item?: CartItemResponse, specOverride?: string) {
+  const title = item?.product?.title?.trim();
+  if (title) {
+    const spec = specOverride ?? getItemSpecText(item!);
+    const rawImg = item?.productVariant?.imageUrl || item?.product?.coverImageUrl;
+    inquiryMessageCard.value = {
+      title: spec ? `${title}（${spec}）` : title,
+      path: item?.product?.id ? `/subpkg-product/detail/index?id=${item.product.id}` : undefined,
+      imageUrl: rawImg ? formatImageUrlWithThumbnail(rawImg, 'L') : undefined,
+    };
+  } else {
+    inquiryMessageCard.value = undefined;
+  }
   return inquiry.inquire();
 }
 
@@ -457,7 +472,7 @@ async function confirmSkuChange() {
   const newVariant = skuSelectedVariant.value;
   if (isInquiryVariant(newVariant)) {
     skuVisible.value = false;
-    void handleCartInquiry();
+    void handleCartInquiry(item, skuSelectedText.value);
     return;
   }
   const newQty = skuQuantity.value;
@@ -616,7 +631,7 @@ function goToProduct(product: ProductResponse | undefined) {
                   <view
                     v-if="isInquiryCartItem(item)"
                     class="px-3 py-1 rounded-full bg-brand/10 flex items-center justify-center"
-                    @tap.stop="handleCartInquiry"
+                    @tap.stop="handleCartInquiry(item)"
                   >
                     <text class="text-brand text-xs font-bold">{{ $t('product.inquiry') }}</text>
                   </view>
@@ -756,6 +771,7 @@ function goToProduct(product: ProductResponse | undefined) {
       :loading="inquiryLoading"
       :error="inquiryError"
       :contacts="inquiryContacts"
+      :message-card="inquiryMessageCard"
       @close="inquiry.close"
       @retry="inquiry.inquire"
       @select="inquiry.openContact"

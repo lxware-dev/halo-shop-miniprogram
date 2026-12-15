@@ -8,12 +8,14 @@ import AppLoadError from '@/components/common/AppLoadError.vue';
 import { useAppConfig } from '@/config';
 import { formatImageUrl } from '@/helpers/image';
 import { ICON_COLOR } from '@/helpers/icon';
+import type { ContactMessageCard } from '@/helpers/inquiry';
 
 const props = defineProps<{
   visible: boolean;
   loading: boolean;
   error: 'loadFailed' | 'unavailable' | 'openFailed' | null;
   contacts: ContactInformation[];
+  messageCard?: ContactMessageCard;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -158,7 +160,7 @@ const subtitleText = computed(() =>
         v-if="!loading && hasWechatContactService"
         class="pt-3 mt-2 border-0 border-t border-solid border-slate-100"
       >
-        <AppContactButton block class="block w-full">
+        <AppContactButton block :message-card="messageCard" class="block w-full">
           <view
             class="w-full h-11 rounded-full bg-[#07c160] flex items-center justify-center gap-2 shadow-sm"
           >

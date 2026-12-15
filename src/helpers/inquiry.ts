@@ -69,6 +69,12 @@ export function isInquiryProduct(product: ProductResponse | null | undefined): b
   );
 }
 
+export interface ContactMessageCard {
+  title: string;
+  path?: string;
+  imageUrl?: string;
+}
+
 export type InquiryAction =
   | { type: 'redirect'; target: string }
   | { type: 'contacts'; contacts: ContactInformation[] }

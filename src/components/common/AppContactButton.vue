@@ -2,18 +2,22 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAppConfig } from '@/config';
+import type { ContactMessageCard } from '@/helpers/inquiry';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     block?: boolean;
+    messageCard?: ContactMessageCard;
   }>(),
   {
     block: false,
+    messageCard: undefined,
   },
 );
 
 const appConfig = useAppConfig();
 const enabled = computed(() => appConfig.business.contactServiceEnabled);
+const showMessageCard = computed(() => Boolean(props.messageCard?.title?.trim()));
 const { t } = useI18n();
 </script>
 
@@ -22,6 +26,10 @@ const { t } = useI18n();
   <button
     v-if="enabled"
     open-type="contact"
+    :show-message-card="showMessageCard"
+    :send-message-title="messageCard?.title || undefined"
+    :send-message-path="messageCard?.path || undefined"
+    :send-message-img="messageCard?.imageUrl || undefined"
     class="app-contact-button"
     :class="{ 'app-contact-button--block': block }"
   >

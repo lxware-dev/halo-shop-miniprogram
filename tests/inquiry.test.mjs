@@ -211,21 +211,24 @@ test('late link failures cannot reopen a closed sheet or an unloaded page', asyn
   assert.equal(h.inquiry.visible.value, false);
 });
 
-function detailHarness(productType = 'PHYSICAL') {
+function detailHarness(productType = 'PHYSICAL', productOverrides = {}) {
   const h = inquiryHarness();
   const calls = { cart: [], checkout: [], external: [], auth: 0 };
   const product = {
     id: 1,
+    title: 'Enterprise Suite',
+    coverImageUrl: '/cover.png',
     productType,
     externalLinkUrl: 'https://external.test',
     productVariants: [inquiryVariant, fixedVariant],
+    ...productOverrides,
   };
   const script = read('../src/subpkg-product/detail/index.vue').match(SCRIPT_SETUP_PATTERN)?.[1];
   assert.ok(script);
   const scope = vue.effectScope();
   const page = scope.run(() =>
     evaluate(
-      `${script}\nmodule.exports = { selectedSpecs, selectedVariant, isInquiry, handleAddToCart, handleBuyNow };`,
+      `${script}\nmodule.exports = { productId, selectedSpecs, selectedVariant, selectedSpecText, showSelectionRow, selectionRowText, contactMessageCard, isInquiry, handleAddToCart, handleBuyNow };`,
       {
         vue,
         '@dcloudio/uni-app': {
@@ -238,11 +241,14 @@ function detailHarness(productType = 'PHYSICAL') {
         '@/config': {
           useAppConfig: () => ({
             business: { currencySymbol: '¥', contactServiceEnabled: false },
-            app: { name: 'Shop' },
+            app: { name: 'Shop', logo: '/logo.png' },
           }),
         },
         '@/helpers/icon': { ICON_COLOR: {} },
-        '@/helpers/image': {},
+        '@/helpers/image': {
+          formatImageUrlWithThumbnail: (url) => `https://shop.test${url}`,
+          formatShareImageUrl: (url) => `https://shop.test${url}`,
+        },
         '@/helpers/inquiry': helpers,
         '@/helpers/product': {
           isExternalProduct: (value) => value.productType === 'EXTERNAL',
@@ -652,4 +658,38 @@ test('inquiry sheet shows WeChat customer service fallback when merchant contact
   assert.equal(noWx.state.showLoadError.value, true);
   assert.equal(noWx.state.subtitleText.value, 'product.inquiry.subtitle');
   noWx.dispose();
+});
+
+test('spec-less inquiry products hide the empty spec row and populate WeChat contact message cards', () => {
+  const singleInquiry = detailHarness('PHYSICAL', {
+    id: 21,
+    title: '面议询价商品',
+    specDefinition: [],
+    productVariants: [{ ...inquiryVariant, specValues: [] }],
+  });
+  singleInquiry.page.productId.value = 21;
+  assert.equal(singleInquiry.page.isInquiry.value, true);
+  assert.equal(singleInquiry.page.showSelectionRow.value, false);
+  assert.equal(singleInquiry.page.selectedSpecText.value, '');
+  assert.equal(singleInquiry.page.contactMessageCard.value.title, '面议询价商品');
+  assert.equal(
+    singleInquiry.page.contactMessageCard.value.path,
+    '/subpkg-product/detail/index?id=21',
+  );
+  singleInquiry.dispose();
+
+  const multiInquiry = detailHarness('PHYSICAL', {
+    id: 22,
+    title: '定制方案',
+    specDefinition: [
+      { id: 's', name: 'Style', values: [{ value: 'Custom' }, { value: 'Standard' }] },
+    ],
+  });
+  multiInquiry.page.productId.value = 22;
+  multiInquiry.page.selectedSpecs.value = { Style: 'Custom' };
+  assert.equal(multiInquiry.page.isInquiry.value, true);
+  assert.equal(multiInquiry.page.showSelectionRow.value, true);
+  assert.equal(multiInquiry.page.selectionRowText.value, 'Style: Custom');
+  assert.equal(multiInquiry.page.contactMessageCard.value.title, '定制方案（Style: Custom）');
+  multiInquiry.dispose();
 });

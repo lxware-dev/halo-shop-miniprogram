@@ -17,6 +17,7 @@ import SkuSelector from '@/components/business/SkuSelector.vue';
 import ProductInquirySheet from '@/components/business/ProductInquirySheet.vue';
 import { useProductInquiry } from '@/composables/useProductInquiry';
 import { isInquiryVariant } from '@/helpers/inquiry';
+import type { ContactMessageCard } from '@/helpers/inquiry';
 import type {
   ProductResponse,
   ProductVariantResponse,
@@ -236,20 +237,57 @@ onShareAppMessage(() => createShareAppMessage());
 onShareTimeline(() => createShareTimeline());
 
 const currentImage = ref(0);
+const showSpecPanel = ref(false);
+const quantity = ref(1);
+const isExternalProduct = computed(() => checkIsExternalProduct(product.value));
+const hasSpecDefinitions = computed(() => Boolean(product.value?.specDefinition?.length));
+const showSelectionRow = computed(
+  () => !isExternalProduct.value && (!isInquiry.value || hasSpecDefinitions.value),
+);
+
 /**
- * Text description of selected specs (used for list rows)
+ * Text description of selected specs (empty when no specs are selected or product has no specs)
  */
 const selectedSpecText = computed(() => {
   const entries = Object.entries(selectedSpecs.value).filter(([, v]) => v);
   if (!entries.length) {
-    return t('product.selectSpec');
+    return '';
   }
   return entries.map(([k, v]) => `${k}: ${v}`).join('，');
 });
 
-const showSpecPanel = ref(false);
-const quantity = ref(1);
-const isExternalProduct = computed(() => checkIsExternalProduct(product.value));
+const hasConfirmedSelection = computed(() =>
+  isInquiry.value
+    ? Boolean(selectedSpecText.value)
+    : Boolean(selectedSpecText.value) || !hasSpecDefinitions.value,
+);
+
+const selectionRowText = computed(() => {
+  if (isInquiry.value) {
+    return selectedSpecText.value || t('product.chooseSpec');
+  }
+  const quantityText = t('product.quantityCount', { count: quantity.value });
+  if (selectedSpecText.value) {
+    return `${selectedSpecText.value}，${quantityText}`;
+  }
+  if (hasSpecDefinitions.value) {
+    return t('product.chooseSpec');
+  }
+  return quantityText;
+});
+
+const contactMessageCard = computed<ContactMessageCard | undefined>(() => {
+  const title = product.value?.title?.trim();
+  if (!title) {
+    return undefined;
+  }
+  const spec = selectedSpecText.value;
+  return {
+    title: spec ? `${title}（${spec}）` : title,
+    path: productId.value ? `/subpkg-product/detail/index?id=${productId.value}` : undefined,
+    imageUrl: resolveProductShareImage(),
+  };
+});
 
 async function loadProduct() {
   if (!productId.value) {
@@ -428,15 +466,18 @@ function onBannerChange(e: { detail: { current: number } }) {
       </view>
     </view>
 
-    <view class="bg-white mt-2 px-4">
+    <view v-if="showSelectionRow || hasSpecDefinitions" class="bg-white mt-2 px-4">
       <view
-        v-if="!isExternalProduct"
-        class="flex items-center justify-between py-4 border-0 border-b-1 border-slate-100 border-solid"
+        v-if="showSelectionRow"
+        class="flex items-center justify-between py-4"
+        :class="hasSpecDefinitions ? 'border-0 border-b-1 border-slate-100 border-solid' : ''"
         @tap="showSpecPanel = true"
       >
         <view class="flex items-center gap-2">
-          <text class="text-slate-400 text-sm">{{ $t('product.selectLabel') }}</text>
-          <text class="text-slate-950 text-sm font-medium">{{ selectedSpecText }}</text>
+          <text class="text-slate-400 text-sm">
+            {{ hasConfirmedSelection ? $t('product.selectedLabel') : $t('product.selectLabel') }}
+          </text>
+          <text class="text-slate-950 text-sm font-medium">{{ selectionRowText }}</text>
         </view>
         <TIcon name="chevron-right" v-bind="{ size: '28rpx', color: ICON_COLOR.muted }" />
       </view>
@@ -510,6 +551,7 @@ function onBannerChange(e: { detail: { current: number } }) {
       :loading="inquiryLoading"
       :error="inquiryError"
       :contacts="inquiryContacts"
+      :message-card="contactMessageCard"
       @close="inquiry.close"
       @retry="inquiry.inquire"
       @select="inquiry.openContact"
@@ -533,7 +575,11 @@ function onBannerChange(e: { detail: { current: number } }) {
   >
     <view class="flex items-center gap-4">
       <view class="flex items-center" :class="contactServiceEnabled ? 'gap-5 pr-2' : ''">
-        <AppContactButton v-if="contactServiceEnabled" class="flex flex-col items-center gap-1">
+        <AppContactButton
+          v-if="contactServiceEnabled"
+          :message-card="contactMessageCard"
+          class="flex flex-col items-center gap-1"
+        >
           <TIcon name="service" v-bind="{ size: '42rpx', color: ICON_COLOR.default }" />
           <text class="text-slate-500 text-xs">{{ $t('product.customerService') }}</text>
         </AppContactButton>
