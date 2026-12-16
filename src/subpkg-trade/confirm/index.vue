@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import { useI18n } from 'vue-i18n';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
+import AppEmpty from '@/components/common/AppEmpty.vue';
 import { useAppConfig } from '@/config';
 import { guardCurrentPageAccess, navigateToPage } from '@/helpers/auth';
 import { ICON_COLOR } from '@/helpers/icon';
@@ -50,6 +51,7 @@ const { currencySymbol } = useAppConfig().business;
 const cartStore = useCartStore();
 const remark = ref('');
 const hasInitialized = ref(false);
+const invalidParams = ref(false);
 const fallbackItems = ref<CheckoutPreviewItem[]>([]);
 let lastCreatePayload: PrepareCheckoutRequest | null = null;
 let lastBuyNowProductId: number | undefined;
@@ -254,6 +256,7 @@ onLoad(async (options) => {
         !(createPayload.source === 'CART' ? item.cartItemId : item.productVariantId),
     )
   ) {
+    invalidParams.value = true;
     uni.showToast({ title: t('checkout.invalidParams'), icon: 'none' });
     loading.value = false;
     hasInitialized.value = true;
@@ -324,7 +327,7 @@ function getDisplayProductName(item: CheckoutPreviewItem): string {
 function formatIssueBanner(entry: DisplayItemEntry): string {
   const issue = entry.issue;
   if (!issue) {
-    return pricingFailureDetail.value ?? t('checkout.pricingFailed');
+    return t(pricingFailureDetail.value ? 'checkout.businessRejected' : 'checkout.pricingFailed');
   }
   const name = getDisplayProductName(entry.item);
   if (issue.limit !== undefined) {
@@ -344,7 +347,7 @@ const pricingFailureText = computed(() => {
   if (explicitIssueEntries.value.length === 1) {
     return formatIssueBanner(explicitIssueEntries.value[0]);
   }
-  return pricingFailureDetail.value ?? t('checkout.pricingFailed');
+  return t(pricingFailureDetail.value ? 'checkout.businessRejected' : 'checkout.pricingFailed');
 });
 
 function isItemHighlighted(entry: DisplayItemEntry): boolean {
@@ -485,7 +488,7 @@ async function handleSubmit() {
     navigateToPage('/subpkg-trade/order-list/index');
     return;
   }
-  if (pricingFailed.value) {
+  if (pricingFailed.value || invalidParams.value) {
     return;
   }
   try {
@@ -508,10 +511,10 @@ async function handleSubmit() {
       uni.showToast({ title: t(`checkout.${error.reason}`), icon: 'none' });
       return;
     }
-    const detail = pricingFailed.value
+    const message = pricingFailed.value
       ? pricingFailureText.value
-      : getCheckoutBusinessDetail(error);
-    uni.showToast({ title: detail ?? t('checkout.submitFailed'), icon: 'none' });
+      : t(getCheckoutBusinessDetail(error) ? 'checkout.businessRejected' : 'checkout.submitFailed');
+    uni.showToast({ title: message, icon: 'none' });
   }
 }
 </script>
@@ -519,6 +522,17 @@ async function handleSubmit() {
 <template>
   <view v-if="loading" class="flex flex-col items-center justify-center min-h-screen bg-bg-page">
     <text class="text-slate-400 text-sm">{{ $t('common.loading') }}</text>
+  </view>
+
+  <view
+    v-else-if="invalidParams"
+    class="flex flex-col items-center justify-center min-h-screen bg-bg-page"
+  >
+    <AppEmpty
+      :text="$t('checkout.invalidParams')"
+      :cta-text="$t('checkout.modifyItems')"
+      @cta="goModifyCheckout"
+    />
   </view>
 
   <view

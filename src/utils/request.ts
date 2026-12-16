@@ -28,6 +28,7 @@ interface RequestMethodLike {
   meta?: {
     skipAuthInit?: boolean;
     checkoutOwner?: string;
+    rejectNotFound?: boolean;
   };
   __retriedAfterAuthRefresh?: boolean;
   send: () => Promise<unknown>;
@@ -162,8 +163,12 @@ function handleForbiddenResponse(response: ResponseLike, problem: HaloProblemDet
   return rejectProblem(problem);
 }
 
-function handleUnexpectedStatus(problem: HaloProblemDetail, statusCode: number) {
-  if (statusCode === 404) {
+function handleUnexpectedStatus(
+  problem: HaloProblemDetail,
+  statusCode: number,
+  rejectNotFound = false,
+) {
+  if (statusCode === 404 && !rejectNotFound) {
     return;
   }
 
@@ -206,7 +211,7 @@ async function resolveResponse(response: ResponseLike, method: RequestMethodLike
     // The confirmation page owns persistent error feedback; never toast internal 5xx detail.
     return rejectProblem(problem);
   }
-  return handleUnexpectedStatus(problem, statusCode);
+  return handleUnexpectedStatus(problem, statusCode, method.meta?.rejectNotFound);
 }
 
 const appConfig = useAppConfig();

@@ -416,7 +416,7 @@ function confirmationPage(
   };
   runInNewContext(
     ts.transpileModule(
-      `${source}\nmodule.exports = { handleSubmit, goSelectAddress, goModifyCheckout, handleRefreshCheckout, pricingFailureText, displayItemEntries, isItemHighlighted, getItemBadgeText, getItemIssueText, loading, hasInitialized };`,
+      `${source}\nmodule.exports = { handleSubmit, goSelectAddress, goModifyCheckout, handleRefreshCheckout, pricingFailureText, displayItemEntries, isItemHighlighted, getItemBadgeText, getItemIssueText, loading, hasInitialized, invalidParams };`,
       {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
       },
@@ -748,9 +748,11 @@ test('a native prepare business 400 stays readable and blocks submission until a
   assert.equal(h.checkout.context.value, null);
   assert.equal(h.checkout.failed.value, true);
   assert.equal(h.checkout.verified.value, false);
-  assert.equal(page.page.pricingFailureText.value, maxPerUserProblem.detail);
+  assert.equal(h.checkout.failureDetail.value, maxPerUserProblem.detail);
+  assert.equal(page.page.pricingFailureText.value, 'checkout.businessRejected');
+  assert.equal(page.page.pricingFailureText.value.includes('79'), false);
   await Promise.resolve();
-  assert.equal(page.page.pricingFailureText.value, maxPerUserProblem.detail);
+  assert.equal(page.page.pricingFailureText.value, 'checkout.businessRejected');
   await page.page.handleSubmit();
   assert.equal(h.calls.submissions.length, 0);
   assert.deepEqual(page.calls.toasts, []);
@@ -863,12 +865,12 @@ test('a failed checkout can return to its previous editor with a cart fallback',
   assert.deepEqual(page.calls.navigations, []);
 });
 
-test('a submit business 400 shows backend detail even when the refreshed quote succeeds', async (t) => {
+test('a submit business 400 shows friendly rejection copy even when the refreshed quote succeeds', async (t) => {
   let prepareCount = 0;
   const priceChangedProblem = {
     status: 400,
     title: 'Bad Request',
-    detail: '订单金额已发生变化，请刷新后重试',
+    detail: 'ID 为 79 的产品规格每个客户累计最多购买 5 件。',
   };
   const h = checkoutHarness({
     prepare: async () => {
@@ -888,7 +890,7 @@ test('a submit business 400 shows backend detail even when the refreshed quote s
   await page.page.handleSubmit();
   assert.equal(h.checkout.failed.value, false);
   assert.equal(h.checkout.context.value.calculateResult.payableAmount, 120);
-  assert.deepEqual(page.calls.toasts, [priceChangedProblem.detail]);
+  assert.deepEqual(page.calls.toasts, ['checkout.businessRejected']);
 });
 
 test('resolveCheckoutItemIssue derives concise structured issues without parsing error prose', () => {
@@ -1083,4 +1085,18 @@ test('network or non-item reprice failures do not falsely mark a valid single it
   assert.equal(h.checkout.failureDetail.value, null);
   assert.equal(page.page.isItemHighlighted(page.page.displayItemEntries.value[0]), false);
   assert.equal(page.page.pricingFailureText.value, 'checkout.pricingFailed');
+});
+
+test('missing or invalid checkout params show empty state and prevent submission', async (t) => {
+  const h = checkoutHarness();
+  t.after(() => h.scope.stop());
+  const page = confirmationPage(h);
+  await page.onLoad({});
+  assert.equal(page.page.loading.value, false);
+  assert.equal(page.page.invalidParams.value, true);
+  assert.deepEqual(page.calls.toasts, ['checkout.invalidParams']);
+
+  await page.page.handleSubmit();
+  assert.equal(h.calls.submissions.length, 0);
+  assert.deepEqual(page.calls.toasts, ['checkout.invalidParams']);
 });
