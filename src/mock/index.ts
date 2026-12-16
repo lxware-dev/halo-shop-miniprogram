@@ -7,7 +7,6 @@ import orderMock from './modules/order.mock';
 import addressMock from './modules/address.mock';
 import shopMock from './modules/shop.mock';
 import userMock from './modules/user.mock';
-import logisticsMock from './modules/logistics.mock';
 
 export default [
   homeMock,
@@ -19,5 +18,4 @@ export default [
   addressMock,
   shopMock,
   userMock,
-  logisticsMock,
 ];
