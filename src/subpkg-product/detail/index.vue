@@ -416,15 +416,10 @@ function onBannerChange(e: { detail: { current: number } }) {
         </text>
       </view>
 
-      <view class="flex items-center gap-2 mb-4">
+      <view v-if="selectedVariant?.shippingRequired === false" class="flex items-center gap-2 mb-4">
         <view class="flex items-center bg-brand/10 rounded-full px-2 py-1 text-center">
           <text class="text-brand text-xs font-bold tracking-[1rpx]">{{
-            $t('product.freeShipping')
-          }}</text>
-        </view>
-        <view v-if="false" class="flex items-center bg-brand/10 rounded-full px-2 py-1 text-center">
-          <text class="text-brand text-xs font-bold tracking-[1rpx]">{{
-            $t('product.returnPolicy')
+            $t('product.virtualDelivery')
           }}</text>
         </view>
       </view>

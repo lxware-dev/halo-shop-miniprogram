@@ -541,15 +541,18 @@ test('a pending input correction cannot overwrite a newer edit or an external SK
 
 test('stable Mock product and cart APIs expose the same SKU limits and reject merged over-limit quantities', () => {
   const runtime = { defineMock: (routes) => routes };
+  const virtualProduct = loadModule('../src/mock/data/virtual-product.ts');
   const products = loadModule('../src/mock/modules/product.mock.ts', {
     '@alova/mock': runtime,
     '@faker-js/faker/locale/zh_CN': { faker },
     '@/mock/data/categories': { TOP_CATEGORIES: [{ id: 1 }], FLAT_SUB_CATEGORIES: [] },
+    '@/mock/data/virtual-product': virtualProduct,
   });
   const cart = loadModule('../src/mock/modules/cart.mock.ts', {
     '@alova/mock': runtime,
     '@faker-js/faker/locale/zh_CN': { faker },
     './product.mock': products,
+    '@/mock/data/virtual-product': virtualProduct,
   }).default;
   const readProduct = () =>
     products.default['[GET]/apis/mp.api.ecommerce.halo.run/v1alpha1/products/{id}']({
