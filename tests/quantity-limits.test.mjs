@@ -39,6 +39,19 @@ function loadModule(path, dependencies = {}, globals = {}, expose = '') {
   return module.exports;
 }
 const quantity = loadModule('../src/helpers/quantity.ts');
+const inquiry = loadModule('../src/helpers/inquiry.ts');
+function createStubInquiry() {
+  return {
+    visible: vue.ref(false),
+    loading: vue.ref(false),
+    error: vue.ref(null),
+    contacts: vue.ref([]),
+    inquire: async () => {},
+    openContact: async () => {},
+    close() {},
+    dispose() {},
+  };
+}
 const variant = (overrides = {}) => ({
   id: 10,
   productId: 1,
@@ -172,7 +185,14 @@ async function productHarness(variants = [variant()], productData = product(vari
       {
         vue,
         '@/helpers/quantity': quantity,
-        '@dcloudio/uni-app': { onLoad() {}, onShareAppMessage() {}, onShareTimeline() {} },
+        '@/helpers/inquiry': inquiry,
+        '@/composables/useProductInquiry': { useProductInquiry: createStubInquiry },
+        '@dcloudio/uni-app': {
+          onLoad() {},
+          onUnload() {},
+          onShareAppMessage() {},
+          onShareTimeline() {},
+        },
         'vue-i18n': { useI18n: () => ({ t: translation }) },
         '@/api/modules/product': {},
         '@/config': { useAppConfig: () => ({ business: {}, app: {} }) },
@@ -320,7 +340,9 @@ function cartHarness({
       {
         vue,
         '@/helpers/quantity': quantity,
-        '@dcloudio/uni-app': { onShow() {} },
+        '@/helpers/inquiry': inquiry,
+        '@/composables/useProductInquiry': { useProductInquiry: createStubInquiry },
+        '@dcloudio/uni-app': { onShow() {}, onUnload() {} },
         'vue-i18n': { useI18n: () => ({ t: translation }) },
         '@/api/modules/cart': { cartApi: api },
         '@/api/modules/product': { productApi: { getProduct: async () => productData } },

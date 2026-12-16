@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
+import { onLoad, onUnload, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app';
 import { clampQuantity, getQuantityLimit, isQuantityAllowed } from '@/helpers/quantity';
-import { onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app';
 import { useI18n } from 'vue-i18n';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
 import AppLoadError from '@/components/common/AppLoadError.vue';
@@ -15,6 +15,10 @@ import { useCart } from '@/hooks/useCart';
 import { usePageShare } from '@/hooks/usePageShare';
 import { useQuery } from '@/hooks/useRequest';
 import SkuSelector from '@/components/business/SkuSelector.vue';
+import ProductInquirySheet from '@/components/business/ProductInquirySheet.vue';
+import { useProductInquiry } from '@/composables/useProductInquiry';
+import { isInquiryVariant } from '@/helpers/inquiry';
+import type { ContactMessageCard } from '@/helpers/inquiry';
 import type {
   ProductResponse,
   ProductVariantResponse,
@@ -30,6 +34,14 @@ const productId = ref<number>(0);
 const appConfig = useAppConfig();
 const { contactServiceEnabled, currencySymbol } = appConfig.business;
 const { t } = useI18n();
+const inquiry = useProductInquiry();
+const {
+  visible: inquiryVisible,
+  loading: inquiryLoading,
+  error: inquiryError,
+  contacts: inquiryContacts,
+} = inquiry;
+onUnload(inquiry.dispose);
 
 function truncateShareText(text: string, maxLength: number) {
   const normalizedText = text.trim();
@@ -78,6 +90,9 @@ const selectedVariant = computed<ProductVariantResponse | null>(() => {
     }) ?? null
   );
 });
+const isInquiry = computed(
+  () => product.value?.productType !== 'EXTERNAL' && isInquiryVariant(selectedVariant.value),
+);
 
 const displayPrice = computed(() => {
   if (selectedVariant.value?.price != null) {
@@ -220,7 +235,11 @@ onShareTimeline(() => createShareTimeline());
 const currentImage = ref(0);
 const showSpecPanel = ref(false);
 const quantity = ref(1);
+const isExternalProduct = computed(() => checkIsExternalProduct(product.value));
 const hasSpecDefinitions = computed(() => Boolean(product.value?.specDefinition?.length));
+const showSelectionRow = computed(
+  () => !isExternalProduct.value && (!isInquiry.value || hasSpecDefinitions.value),
+);
 
 /**
  * Text description of selected specs (empty when no specs are selected or product has no specs)
@@ -233,11 +252,16 @@ const selectedSpecText = computed(() => {
   return entries.map(([k, v]) => `${k}: ${v}`).join('，');
 });
 
-const hasConfirmedSelection = computed(
-  () => Boolean(selectedSpecText.value) || !hasSpecDefinitions.value,
+const hasConfirmedSelection = computed(() =>
+  isInquiry.value
+    ? Boolean(selectedSpecText.value)
+    : Boolean(selectedSpecText.value) || !hasSpecDefinitions.value,
 );
 
 const selectionRowText = computed(() => {
+  if (isInquiry.value) {
+    return selectedSpecText.value || t('product.chooseSpec');
+  }
   const quantityText = t('product.quantityCount', { count: quantity.value });
   if (selectedSpecText.value) {
     return `${selectedSpecText.value}，${quantityText}`;
@@ -246,6 +270,19 @@ const selectionRowText = computed(() => {
     return t('product.chooseSpec');
   }
   return quantityText;
+});
+
+const contactMessageCard = computed<ContactMessageCard | undefined>(() => {
+  const title = product.value?.title?.trim();
+  if (!title) {
+    return undefined;
+  }
+  const spec = selectedSpecText.value;
+  return {
+    title: spec ? `${title}（${spec}）` : title,
+    path: productId.value ? `/subpkg-product/detail/index?id=${productId.value}` : undefined,
+    imageUrl: resolveProductShareImage(),
+  };
 });
 
 const quantityLimit = computed(() => getQuantityLimit(selectedVariant.value));
@@ -258,7 +295,6 @@ watch(
   },
   { flush: 'sync' },
 );
-const isExternalProduct = computed(() => checkIsExternalProduct(product.value));
 
 async function loadProduct() {
   if (!productId.value) {
@@ -313,6 +349,10 @@ async function handleAddToCart() {
     openExternalProduct(product.value);
     return;
   }
+  if (isInquiry.value) {
+    void handleInquiry();
+    return;
+  }
   if (addingToCart.value) {
     return;
   }
@@ -337,6 +377,10 @@ function handleBuyNow() {
     openExternalProduct(product.value);
     return;
   }
+  if (isInquiry.value) {
+    void handleInquiry();
+    return;
+  }
   if (!selectedVariant.value?.id) {
     uni.showToast({ title: t('product.chooseSpec'), icon: 'none' });
     return;
@@ -350,6 +394,11 @@ function handleBuyNow() {
   }
   showSpecPanel.value = false;
   uni.navigateTo({ url: targetUrl });
+}
+
+function handleInquiry() {
+  showSpecPanel.value = false;
+  return inquiry.inquire();
 }
 
 function previewImage(index: number) {
@@ -406,10 +455,10 @@ function onBannerChange(e: { detail: { current: number } }) {
     <view class="bg-white mt-2 px-4 pt-5 pb-2">
       <view class="flex items-baseline gap-2 mb-4">
         <text class="text-brand text-3xl font-bold leading-none tracking-[-1.5rpx]">
-          {{ currencySymbol }}{{ displayPrice }}
+          {{ isInquiry ? $t('product.inquiryPrice') : `${currencySymbol}${displayPrice}` }}
         </text>
         <text
-          v-if="originalPrice && originalPrice !== displayPrice"
+          v-if="!isInquiry && originalPrice && originalPrice !== displayPrice"
           class="text-slate-400 text-sm line-through"
         >
           {{ currencySymbol }}{{ originalPrice }}
@@ -437,9 +486,9 @@ function onBannerChange(e: { detail: { current: number } }) {
       </view>
     </view>
 
-    <view v-if="!isExternalProduct || hasSpecDefinitions" class="bg-white mt-2 px-4">
+    <view v-if="showSelectionRow || hasSpecDefinitions" class="bg-white mt-2 px-4">
       <view
-        v-if="!isExternalProduct"
+        v-if="showSelectionRow"
         class="flex items-center justify-between py-4"
         :class="hasSpecDefinitions ? 'border-0 border-b-1 border-slate-100 border-solid' : ''"
         @tap="showSpecPanel = true"
@@ -481,6 +530,8 @@ function onBannerChange(e: { detail: { current: number } }) {
       :cover-image="selectedVariant?.imageUrl ?? ''"
       :fallback-cover-image="product.coverImageUrl ?? ''"
       :price="displayPrice"
+      :price-label="isInquiry ? t('product.inquiryPrice') : undefined"
+      :show-quantity="!isInquiry"
       :stock="selectedVariant?.stock ?? -1"
       :track-inventory="selectedVariant?.trackInventory ?? false"
       :max-per-order="selectedVariant?.maxPerOrder"
@@ -493,7 +544,14 @@ function onBannerChange(e: { detail: { current: number } }) {
       @update:selected-specs="selectedSpecs = $event"
       @update:quantity="quantity = $event"
     >
-      <view class="flex gap-3">
+      <view
+        v-if="isInquiry"
+        class="flex items-center justify-center py-3.5 bg-brand rounded-full"
+        @tap="handleInquiry"
+      >
+        <text class="text-white text-base font-bold">{{ $t('product.inquiry') }}</text>
+      </view>
+      <view v-else class="flex gap-3">
         <view
           class="flex flex-1 items-center justify-center py-3.5 border border-solid border-brand rounded-full"
           :class="addingToCart || !selectedVariant || quantityLimit < 1 ? 'opacity-60' : ''"
@@ -510,6 +568,17 @@ function onBannerChange(e: { detail: { current: number } }) {
         </view>
       </view>
     </SkuSelector>
+
+    <ProductInquirySheet
+      :visible="inquiryVisible"
+      :loading="inquiryLoading"
+      :error="inquiryError"
+      :contacts="inquiryContacts"
+      :message-card="contactMessageCard"
+      @close="inquiry.close"
+      @retry="inquiry.inquire"
+      @select="inquiry.openContact"
+    />
   </view>
 
   <view
@@ -529,7 +598,11 @@ function onBannerChange(e: { detail: { current: number } }) {
   >
     <view class="flex items-center gap-4">
       <view class="flex items-center" :class="contactServiceEnabled ? 'gap-5 pr-2' : ''">
-        <AppContactButton v-if="contactServiceEnabled" class="flex flex-col items-center gap-1">
+        <AppContactButton
+          v-if="contactServiceEnabled"
+          :message-card="contactMessageCard"
+          class="flex flex-col items-center gap-1"
+        >
           <TIcon name="service" v-bind="{ size: '42rpx', color: ICON_COLOR.default }" />
           <text class="text-slate-500 text-xs">{{ $t('product.customerService') }}</text>
         </AppContactButton>
@@ -554,6 +627,11 @@ function onBannerChange(e: { detail: { current: number } }) {
           @tap="openExternalProduct(product)"
         >
           <text class="text-white text-sm font-bold">{{ $t('product.goBuy') }}</text>
+        </view>
+      </view>
+      <view v-else-if="isInquiry" class="flex flex-1 rounded-full overflow-hidden">
+        <view class="flex flex-1 items-center justify-center py-3 bg-brand" @tap="handleInquiry">
+          <text class="text-white text-sm font-bold">{{ $t('product.inquiry') }}</text>
         </view>
       </view>
       <view v-else class="flex flex-1 rounded-full overflow-hidden">

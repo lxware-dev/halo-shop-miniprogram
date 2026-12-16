@@ -2,17 +2,14 @@
 import { ref, computed, onMounted, nextTick } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
-import { useAppConfig } from '@/config';
+import ProductCard from '@/components/business/ProductCard.vue';
 import { productApi } from '@/api/modules/product';
 import { useQuery } from '@/hooks/useRequest';
 import { useSmoothLoading } from '@/hooks/useSmoothLoading';
-import { formatPrice } from '@/utils/format';
-import { formatImageUrlWithThumbnail } from '@/helpers/image';
 import type { ProductResponse } from '@halo-dev/api-client';
 
 const keyword = ref('');
 const inputFocused = ref(false);
-const { currencySymbol } = useAppConfig().business;
 
 onLoad((options) => {
   if (options?.keyword) {
@@ -186,38 +183,13 @@ function goToProduct(product: ProductResponse) {
         </view>
 
         <view v-else class="grid grid-cols-2 gap-3">
-          <view
+          <ProductCard
             v-for="product in recommend"
             :key="product.id"
-            class="rounded-1.5 overflow-hidden bg-white border border-solid border-slate-100 shadow-sm"
-            @tap="goToProduct(product)"
-          >
-            <view class="w-full overflow-hidden bg-slate-100 aspect-square">
-              <image
-                :src="formatImageUrlWithThumbnail(product.coverImageUrl, 'S')"
-                mode="aspectFill"
-                class="w-full h-full"
-                lazy-load
-              />
-            </view>
-            <view class="p-2.5 flex flex-col gap-2">
-              <text class="text-slate-900 text-xs font-medium leading-snug line-clamp-2">
-                {{ product.title }}
-              </text>
-              <view class="flex items-baseline gap-0.5">
-                <text class="text-brand text-2 font-bold">{{ currencySymbol }}</text>
-                <text class="text-brand text-4 font-bold leading-none">
-                  {{ formatPrice(product.minPrice) }}
-                </text>
-                <text
-                  v-if="product.minOriginalPrice"
-                  class="text-slate-400 text-xs line-through ml-0.5"
-                >
-                  {{ currencySymbol }}{{ formatPrice(product.minOriginalPrice) }}
-                </text>
-              </view>
-            </view>
-          </view>
+            :product="product"
+            :show-add-cart="false"
+            @select="goToProduct"
+          />
         </view>
       </view>
     </view>

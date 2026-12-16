@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
-import { onShow } from '@dcloudio/uni-app';
+import { ref, shallowRef, computed, watch } from 'vue';
+import { onShow, onUnload } from '@dcloudio/uni-app';
 import { useI18n } from 'vue-i18n';
 import AppLoading from '@/components/common/AppLoading.vue';
 import AppEmpty from '@/components/common/AppEmpty.vue';
 import AppLoadError from '@/components/common/AppLoadError.vue';
 import LoginPanel from '@/components/business/LoginPanel.vue';
+import ProductInquirySheet from '@/components/business/ProductInquirySheet.vue';
 import { cartApi } from '@/api/modules/cart';
 import { productApi } from '@/api/modules/product';
 import { useAppConfig } from '@/config';
+import { useProductInquiry } from '@/composables/useProductInquiry';
+import { isInquiryVariant } from '@/helpers/inquiry';
+import type { ContactMessageCard } from '@/helpers/inquiry';
 import { getSpecText } from '@/helpers/order';
 import {
   clampQuantity,
@@ -38,6 +42,36 @@ const cartStore = useCartStore();
 const userStore = useUserStore();
 const { t } = useI18n();
 const showLoginPanel = computed(() => !userStore.isLoggedIn);
+const inquiry = useProductInquiry();
+const {
+  visible: inquiryVisible,
+  loading: inquiryLoading,
+  error: inquiryError,
+  contacts: inquiryContacts,
+} = inquiry;
+onUnload(inquiry.dispose);
+
+const inquiryMessageCard = shallowRef<ContactMessageCard | undefined>(undefined);
+
+function isInquiryCartItem(item: CartItemResponse): boolean {
+  return isInquiryVariant(item.productVariant);
+}
+
+function handleCartInquiry(item?: CartItemResponse, specOverride?: string) {
+  const title = item?.product?.title?.trim();
+  if (title) {
+    const spec = specOverride ?? getItemSpecText(item!);
+    const rawImg = item?.productVariant?.imageUrl || item?.product?.coverImageUrl;
+    inquiryMessageCard.value = {
+      title: spec ? `${title}（${spec}）` : title,
+      path: item?.product?.id ? `/subpkg-product/detail/index?id=${item.product.id}` : undefined,
+      imageUrl: rawImg ? formatImageUrlWithThumbnail(rawImg, 'L') : undefined,
+    };
+  } else {
+    inquiryMessageCard.value = undefined;
+  }
+  return inquiry.inquire();
+}
 
 const listPaddingBottom = computed(() => {
   if (showLoginPanel.value) {
@@ -127,8 +161,14 @@ function closeSwipe(id: number) {
   }
 }
 
+const selectableItems = computed(() =>
+  isEditing.value ? cartItems.value : cartItems.value.filter((item) => !isInquiryCartItem(item)),
+);
+
 const isAllSelected = computed(
-  () => cartItems.value.length > 0 && selectedIds.value.size === cartItems.value.length,
+  () =>
+    selectableItems.value.length > 0 &&
+    selectableItems.value.every((item) => selectedIds.value.has(item.id!)),
 );
 
 const selectedItems = computed(() =>
@@ -136,10 +176,12 @@ const selectedItems = computed(() =>
 );
 
 const totalPrice = computed(() =>
-  selectedItems.value.reduce(
-    (sum, item) => sum + (item.productVariant?.price ?? 0) * (item.quantity ?? 1),
-    0,
-  ),
+  selectedItems.value.reduce((sum, item) => {
+    if (isInquiryCartItem(item)) {
+      return sum;
+    }
+    return sum + (item.productVariant?.price ?? 0) * (item.quantity ?? 1);
+  }, 0),
 );
 
 const selectedCount = computed(() => selectedItems.value.length);
@@ -171,7 +213,10 @@ async function loadCart() {
       throw new TypeError('Missing cart list response');
     }
     cartItems.value = data;
-    selectedIds.value = new Set(cartItems.value.map((i) => i.id!));
+    const defaultSelected = isEditing.value
+      ? cartItems.value
+      : cartItems.value.filter((item) => !isInquiryCartItem(item));
+    selectedIds.value = new Set(defaultSelected.map((i) => i.id!));
     syncCartStore(cartItems.value);
     cartRefreshRequired.value = false;
     return true;
@@ -213,20 +258,37 @@ usePagePullRefresh(async () => {
 });
 
 function toggleSelectAll() {
-  selectedIds.value = isAllSelected.value ? new Set() : new Set(cartItems.value.map((i) => i.id!));
+  if (isAllSelected.value) {
+    selectedIds.value = new Set();
+    return;
+  }
+  selectedIds.value = new Set(selectableItems.value.map((i) => i.id!));
 }
 
-function toggleSelect(id: number) {
-  selectedIds.value.has(id) ? selectedIds.value.delete(id) : selectedIds.value.add(id);
+function toggleSelect(item: CartItemResponse) {
+  const id = item.id;
+  if (id == null) {
+    return;
+  }
+  if (!isEditing.value && isInquiryCartItem(item)) {
+    uni.showToast({ title: t('cart.inquiryNotCheckoutable'), icon: 'none' });
+    return;
+  }
+  if (selectedIds.value.has(id)) {
+    selectedIds.value.delete(id);
+  } else {
+    selectedIds.value.add(id);
+  }
 }
 
 async function changeQuantity(item: CartItemResponse, delta: number) {
-  if (
-    item.id == null ||
-    updatingIds.value.has(item.id) ||
-    skuSubmitting.value ||
-    cartRefreshRequired.value
-  ) {
+  if (isInquiryCartItem(item)) {
+    return;
+  }
+  if (item.id == null || updatingIds.value.has(item.id)) {
+    return;
+  }
+  if (skuSubmitting.value || cartRefreshRequired.value) {
     return;
   }
   const maximum = itemQuantityLimit(item);
@@ -305,6 +367,10 @@ function goToCheckout() {
     uni.showToast({ title: t('cart.selectItems'), icon: 'none' });
     return;
   }
+  if (selectedItems.value.some((item) => isInquiryCartItem(item))) {
+    uni.showToast({ title: t('cart.inquiryNotCheckoutable'), icon: 'none' });
+    return;
+  }
   const invalidItem = selectedItems.value.find(
     (item) => !isQuantityAllowed(item.quantity ?? 1, getCartQuantityLimit(item, 999)),
   );
@@ -334,6 +400,11 @@ function toggleEditing() {
   if (!isEditing.value) {
     swipedId.value = null;
     swipedIds.value.clear();
+    for (const item of cartItems.value) {
+      if (item.id != null && isInquiryCartItem(item)) {
+        selectedIds.value.delete(item.id);
+      }
+    }
   }
 }
 
@@ -398,6 +469,7 @@ const skuSelectedVariant = computed(() => {
   );
 });
 
+const isSkuInquiry = computed(() => isInquiryVariant(skuSelectedVariant.value));
 const skuQuantityLimit = computed(() =>
   getQuantityLimit(skuSelectedVariant.value, cartQuantityMaximum),
 );
@@ -490,6 +562,11 @@ async function confirmSkuChange() {
   }
 
   const newVariant = skuSelectedVariant.value;
+  if (isInquiryVariant(newVariant)) {
+    skuVisible.value = false;
+    void handleCartInquiry(item, skuSelectedText.value);
+    return;
+  }
   const newQty = skuQuantity.value;
   if (!newVariant?.id) {
     uni.showToast({ title: t('sku.unavailable'), icon: 'none' });
@@ -616,13 +693,15 @@ function goToProduct(product: ProductResponse | undefined) {
               @touchmove.stop="onTouchMove($event, item.id!)"
               @touchend="onTouchEnd($event, item.id!)"
             >
-              <view class="self-center shrink-0" @tap.stop="toggleSelect(item.id!)">
+              <view class="self-center shrink-0" @tap.stop="toggleSelect(item)">
                 <view
                   class="w-4 h-4 flex items-center justify-center rounded-sm"
                   :class="
-                    selectedIds.has(item.id!)
-                      ? 'bg-brand border-[2rpx] border-solid border-brand'
-                      : 'bg-white border-[2rpx] border-solid border-slate-300'
+                    !isEditing && isInquiryCartItem(item)
+                      ? 'bg-slate-100 border-[2rpx] border-solid border-slate-200 opacity-50'
+                      : selectedIds.has(item.id!)
+                        ? 'bg-brand border-[2rpx] border-solid border-brand'
+                        : 'bg-white border-[2rpx] border-solid border-slate-300'
                   "
                 >
                   <TIcon
@@ -698,10 +777,22 @@ function goToProduct(product: ProductResponse | undefined) {
 
                 <view class="flex items-end justify-between mt-2">
                   <text class="text-brand text-base font-bold">
-                    {{ currencySymbol }}{{ (item.productVariant?.price ?? 0).toFixed(2) }}
+                    {{
+                      isInquiryCartItem(item)
+                        ? $t('product.inquiryPrice')
+                        : `${currencySymbol}${(item.productVariant?.price ?? 0).toFixed(2)}`
+                    }}
                   </text>
 
-                  <view class="flex items-center bg-slate-100 rounded-1 overflow-hidden">
+                  <view
+                    v-if="isInquiryCartItem(item)"
+                    class="px-3 py-1 rounded-full bg-brand/10 flex items-center justify-center"
+                    @tap.stop="handleCartInquiry(item)"
+                  >
+                    <text class="text-brand text-xs font-bold">{{ $t('product.inquiry') }}</text>
+                  </view>
+
+                  <view v-else class="flex items-center bg-slate-100 rounded-1 overflow-hidden">
                     <view
                       class="w-7 h-7 flex items-center justify-center"
                       :class="
@@ -813,6 +904,8 @@ function goToProduct(product: ProductResponse | undefined) {
       :cover-image="skuTargetItem?.productVariant?.imageUrl ?? ''"
       :fallback-cover-image="skuTargetItem?.product?.coverImageUrl ?? ''"
       :price="skuDisplayPrice"
+      :price-label="isSkuInquiry ? t('product.inquiryPrice') : undefined"
+      :show-quantity="!isSkuInquiry"
       :stock="skuSelectedVariant?.stock ?? -1"
       :track-inventory="skuSelectedVariant?.trackInventory ?? false"
       :max-per-order="skuSelectedVariant?.maxPerOrder"
@@ -827,13 +920,32 @@ function goToProduct(product: ProductResponse | undefined) {
     >
       <view
         class="bg-brand rounded-full py-3.5 flex items-center justify-center"
-        :class="skuSubmitting || !skuSelectedVariant || skuQuantityLimit < 1 ? 'opacity-60' : ''"
+        :class="
+          skuSubmitting || !skuSelectedVariant || (!isSkuInquiry && skuQuantityLimit < 1)
+            ? 'opacity-60'
+            : ''
+        "
         @tap="confirmSkuChange"
       >
         <text class="text-white text-base font-bold">{{
-          skuSubmitting ? $t('cart.updating') : $t('common.confirm')
+          isSkuInquiry
+            ? $t('product.inquiry')
+            : skuSubmitting
+              ? $t('cart.updating')
+              : $t('common.confirm')
         }}</text>
       </view>
     </SkuSelector>
+
+    <ProductInquirySheet
+      :visible="inquiryVisible"
+      :loading="inquiryLoading"
+      :error="inquiryError"
+      :contacts="inquiryContacts"
+      :message-card="inquiryMessageCard"
+      @close="inquiry.close"
+      @retry="inquiry.inquire"
+      @select="inquiry.openContact"
+    />
   </view>
 </template>
