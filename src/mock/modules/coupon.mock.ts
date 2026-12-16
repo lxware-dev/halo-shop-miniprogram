@@ -171,7 +171,7 @@ export function applyMockPromotions(
     });
     result.couponDiscountAmount = Number(((result.couponDiscountAmount ?? 0) + amount).toFixed(2));
   }
-  result.payableAmount = Number(
+  const rawPayable = Number(
     (
       subtotal +
       (base.shippingFeeAmount ?? 0) -
@@ -179,6 +179,7 @@ export function applyMockPromotions(
       (result.couponDiscountAmount ?? 0)
     ).toFixed(2),
   );
+  result.payableAmount = Math.max(0, rawPayable) || 0;
   return result;
 }
 
