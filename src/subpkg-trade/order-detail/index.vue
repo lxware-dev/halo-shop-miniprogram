@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
+import { onHide, onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app';
 import { useI18n } from 'vue-i18n';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
 import AppLoadError from '@/components/common/AppLoadError.vue';
+import VirtualFulfillmentSection from '@/components/business/VirtualFulfillmentSection.vue';
 import { orderApi } from '@/api/modules/order';
 import { guardCurrentPageAccess } from '@/helpers/auth';
 import { ICON_COLOR } from '@/helpers/icon';
@@ -23,8 +24,13 @@ import {
   getSpecText,
   requiresShipping,
 } from '@/helpers/order';
-import type { OrderItemResponse, FulfillmentUcResponse } from '@halo-dev/api-client';
+import type {
+  OrderItemResponse,
+  FulfillmentUcResponse,
+  CustomerDigitalResourceUcResponse,
+} from '@halo-dev/api-client';
 import { formatImageUrlWithThumbnail } from '@/helpers/image';
+import { openPurchasedDigitalResource } from '@/helpers/digital-resource';
 import { findShippingLabel } from '@/helpers/fulfillment';
 import { getOrderReceiptTimes } from '@/helpers/order-receipt';
 
@@ -46,11 +52,17 @@ const {
   getAccountKey: () => (userStore.isLoggedIn ? (userStore.profile?.metadata.name ?? null) : null),
   guardAccess: guardCurrentPageAccess,
   request: async (code) => {
-    const [orderData, fulfillData] = await Promise.all([
+    const [orderData, fulfillResult] = await Promise.all([
       sendRequest(orderApi.getOrder(code)),
-      sendRequest(orderApi.getOrderFulfillments(code)).catch(() => []),
+      sendRequest(orderApi.getOrderFulfillments(code))
+        .then((data) => ({ ok: true as const, data: data as FulfillmentUcResponse[] }))
+        .catch(() => ({ ok: false as const, data: [] as FulfillmentUcResponse[] })),
     ]);
-    return { orderData, fulfillData: fulfillData as FulfillmentUcResponse[] };
+    return {
+      orderData,
+      fulfillData: fulfillResult.data,
+      fulfillError: !fulfillResult.ok,
+    };
   },
   canConfirm: canConfirmReceive,
   confirm: () =>
@@ -69,6 +81,8 @@ const {
 const order = computed(() => detailData.value?.orderData ?? null);
 const fulfillments = computed(() => detailData.value?.fulfillData ?? []);
 const loadError = computed(() => !!loadErrorRaw.value);
+const fulfillmentsLoading = computed(() => loading.value);
+const fulfillmentError = computed(() => Boolean(detailData.value?.fulfillError));
 
 onLoad((options) => {
   setOrderCode(options?.orderCode ?? '');
@@ -76,16 +90,106 @@ onLoad((options) => {
 onShow(show);
 onHide(hide);
 onUnload(dispose);
+onPullDownRefresh(async () => {
+  try {
+    await retryLoadData();
+  } finally {
+    uni.stopPullDownRefresh();
+  }
+});
+
+function retryFulfillments() {
+  void retryLoadData();
+}
 
 const statusInfo = computed(() => {
   const orderRaw = order.value;
   if (!orderRaw) {
     return { label: '', subtitle: '', textClass: '', bgClass: '', heroBgClass: 'bg-brand' };
   }
-  return getOrderStatusInfo(orderRaw);
+  const baseStatus = getOrderStatusInfo(orderRaw);
+  if (
+    orderRaw.paymentStatus !== 'PAID' ||
+    orderRaw.status !== 'OPEN' ||
+    (orderRaw.refundStatus && orderRaw.refundStatus !== 'NONE') ||
+    requiresShipping(orderRaw)
+  ) {
+    return baseStatus;
+  }
+
+  const virtualFulfillments = fulfillments.value.filter((item) => item.type === 'VIRTUAL');
+  if (!virtualFulfillments.length) {
+    return baseStatus;
+  }
+
+  const completed = virtualFulfillments.filter((item) => item.status === 'COMPLETED').length;
+  if (completed === virtualFulfillments.length) {
+    return {
+      ...baseStatus,
+      label: t('order.virtual.hero.completed'),
+      subtitle: t('order.virtual.hero.completedSubtitle'),
+    };
+  }
+  if (completed > 0) {
+    return {
+      ...baseStatus,
+      label: t('order.virtual.hero.partial'),
+      subtitle: t('order.virtual.hero.partialSubtitle'),
+    };
+  }
+  if (
+    virtualFulfillments.some(
+      (item) =>
+        item.status === 'PENDING' || item.status === 'PROCESSING' || item.status === 'READY',
+    )
+  ) {
+    return {
+      ...baseStatus,
+      label: t('order.virtual.hero.processing'),
+      subtitle: t('order.virtual.hero.processingSubtitle'),
+    };
+  }
+  return {
+    ...baseStatus,
+    label: t('order.virtual.hero.failed'),
+    subtitle: t('order.virtual.hero.failedSubtitle'),
+  };
 });
 
 const orderRequiresShipping = computed(() => !!order.value && requiresShipping(order.value));
+const showVirtualFulfillment = computed(
+  () =>
+    !!order.value?.items?.some((item) => item.productVariantSnapshot?.shippingRequired === false) ||
+    fulfillments.value.some((fulfillment) => fulfillment.type === 'VIRTUAL'),
+);
+const virtualOnlyOrder = computed(
+  () => showVirtualFulfillment.value && !orderRequiresShipping.value,
+);
+
+const virtualHeroState = computed(() => {
+  if (order.value?.paymentStatus !== 'PAID') {
+    return 'is-pending';
+  }
+  const virtual = fulfillments.value.filter((item) => item.type === 'VIRTUAL');
+  if (virtual.length && virtual.every((item) => item.status === 'COMPLETED')) {
+    return 'is-complete';
+  }
+  if (virtual.some((item) => item.status === 'FAILED' || item.status === 'CANCELLED')) {
+    return 'is-error';
+  }
+  return 'is-progress';
+});
+
+const virtualHeroIconColor = computed(() => {
+  if (virtualHeroState.value === 'is-complete') {
+    return '#399976';
+  }
+  if (virtualHeroState.value === 'is-error') {
+    return '#dc6660';
+  }
+  return '#b78a52';
+});
+
 const receiptTimes = computed(() => getOrderReceiptTimes(order.value, orderRequiresShipping.value));
 
 /**
@@ -243,6 +347,33 @@ function onCopyOrderCode() {
     success: () => uni.showToast({ title: t('order.copied'), icon: 'success' }),
   });
 }
+
+function onCopyDeliveryContent(value: string) {
+  uni.setClipboardData({
+    data: value,
+    success: () => uni.showToast({ title: t('order.copied'), icon: 'success' }),
+  });
+}
+
+const openingResource = ref(false);
+
+async function onOpenDigitalResource(resource: CustomerDigitalResourceUcResponse) {
+  if (import.meta.env.VITE_MOCK_ENABLED === 'true' && resource.resourceType !== 'STATIC_URL') {
+    uni.showToast({ title: t('order.virtual.mockDownloadUnavailable'), icon: 'none' });
+    return;
+  }
+  if (openingResource.value) {
+    return;
+  }
+  openingResource.value = true;
+  try {
+    await openPurchasedDigitalResource(resource);
+  } catch {
+    uni.showToast({ title: t('order.virtual.downloadFailed'), icon: 'none' });
+  } finally {
+    openingResource.value = false;
+  }
+}
 </script>
 
 <template>
@@ -252,44 +383,73 @@ function onCopyOrderCode() {
 
   <view
     v-else-if="order"
-    class="flex flex-col bg-bg-page min-h-screen"
-    style="padding-bottom: calc(120rpx + env(safe-area-inset-bottom))"
+    class="flex min-h-screen flex-col bg-bg-page"
+    :class="
+      hasBottomActions
+        ? 'pb-[calc(120rpx+env(safe-area-inset-bottom))]'
+        : 'pb-[calc(32rpx+env(safe-area-inset-bottom))]'
+    "
   >
-    <view class="mx-3 mt-3 rounded-2 overflow-hidden relative h-32" :class="statusInfo.heroBgClass">
+    <view
+      class="mx-3 mt-3 relative h-32 overflow-hidden rounded-2 shadow-card"
+      :class="
+        virtualOnlyOrder
+          ? virtualHeroState === 'is-complete'
+            ? 'bg-[#ebf8f1]'
+            : virtualHeroState === 'is-error'
+              ? 'bg-[#fff1ef]'
+              : 'bg-[#fff9f1]'
+          : statusInfo.heroBgClass
+      "
+    >
       <view
-        class="absolute inset-0"
-        style="background: linear-gradient(90deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.1) 100%)"
+        v-if="!virtualOnlyOrder"
+        class="absolute inset-0 bg-gradient-to-r from-transparent to-black/10"
       />
-      <view class="absolute right-6 top-8.5 opacity-20">
+      <view
+        class="absolute right-6 top-8.5"
+        :class="virtualOnlyOrder ? 'opacity-25' : 'opacity-20'"
+      >
         <TIcon
           v-if="order.fulfillmentStatus === 'PROCESSING' || order.fulfillmentStatus === 'FULFILLED'"
           name="secured"
-          v-bind="{ size: '160rpx', color: '#ffffff' }"
+          v-bind="{ size: '160rpx', color: virtualOnlyOrder ? virtualHeroIconColor : '#ffffff' }"
         />
         <TIcon
           v-else-if="order.paymentStatus === 'PENDING'"
           name="wallet"
-          v-bind="{ size: '160rpx', color: '#ffffff' }"
+          v-bind="{ size: '160rpx', color: virtualOnlyOrder ? virtualHeroIconColor : '#ffffff' }"
         />
-        <TIcon v-else name="secured" v-bind="{ size: '160rpx', color: '#ffffff' }" />
+        <TIcon
+          v-else
+          name="secured"
+          v-bind="{ size: '160rpx', color: virtualOnlyOrder ? virtualHeroIconColor : '#ffffff' }"
+        />
       </view>
       <view class="absolute left-6 top-6 flex flex-col gap-1">
-        <text class="text-white font-bold text-2xl">
+        <text v-if="virtualOnlyOrder" class="mb-0.5 text-xs font-semibold text-brand">{{
+          $t('order.virtual.title')
+        }}</text>
+        <text
+          class="font-bold text-2xl"
+          :class="virtualOnlyOrder ? 'text-slate-950' : 'text-white'"
+        >
           {{ statusInfo.label }}
         </text>
-        <text v-if="statusInfo.subtitle" class="text-sm text-white/80">
+        <text
+          v-if="statusInfo.subtitle"
+          class="text-sm"
+          :class="virtualOnlyOrder ? 'text-slate-600' : 'text-white/80'"
+        >
           {{ statusInfo.subtitle }}
         </text>
       </view>
     </view>
 
-    <view
-      v-if="shippingSummary"
-      class="mx-3 mt-3 bg-white rounded-2 p-4 shadow-card border border-solid border-brand/5"
-    >
+    <view v-if="shippingSummary" class="mx-3 mt-3 rounded-2 bg-white p-4 shadow-card">
       <view
-        class="flex gap-4 items-start pb-4"
-        style="border-bottom: 1rpx solid rgba(238, 43, 43, 0.06)"
+        class="flex gap-4 items-start"
+        :class="shippingAddr ? 'pb-4' : ''"
         @tap="onViewLogistics"
       >
         <view class="shrink-0 flex items-center justify-center rounded-1.5 w-10 h-10 bg-brand/10">
@@ -311,7 +471,10 @@ function onCopyOrderCode() {
         <TIcon name="chevron-right" v-bind="{ size: '24rpx', color: ICON_COLOR.muted }" />
       </view>
 
-      <view v-if="shippingAddr" class="flex gap-4 items-start pt-4">
+      <view
+        v-if="shippingAddr"
+        class="flex gap-4 items-start pt-4 border-t border-t-solid border-t-brand/5"
+      >
         <view class="shrink-0 flex items-center justify-center rounded-1.5 w-10 h-10 bg-brand/10">
           <TIcon name="location" v-bind="{ size: '32rpx', color: ICON_COLOR.brand }" />
         </view>
@@ -327,10 +490,7 @@ function onCopyOrderCode() {
       </view>
     </view>
 
-    <view
-      v-else-if="shippingAddr"
-      class="mx-3 mt-3 bg-white rounded-2 p-4 shadow-card border border-solid border-brand/5"
-    >
+    <view v-else-if="shippingAddr" class="mx-3 mt-3 rounded-2 bg-white p-4 shadow-card">
       <view class="flex gap-4 items-start">
         <view class="shrink-0 flex items-center justify-center rounded-1.5 w-10 h-10 bg-brand/10">
           <TIcon name="location" v-bind="{ size: '32rpx', color: ICON_COLOR.brand }" />
@@ -347,9 +507,22 @@ function onCopyOrderCode() {
       </view>
     </view>
 
-    <view
-      class="mx-3 mt-3 bg-white rounded-2 overflow-hidden shadow-card border border-solid border-brand/5"
-    >
+    <VirtualFulfillmentSection
+      v-if="showVirtualFulfillment"
+      :paid="order.paymentStatus === 'PAID'"
+      :cancelled="order.status === 'CANCELLED'"
+      :fulfillments="fulfillments"
+      :loading="fulfillmentsLoading"
+      :error="fulfillmentError"
+      @retry="retryFulfillments"
+      @copy="onCopyDeliveryContent"
+      @download="onOpenDigitalResource"
+    />
+
+    <view class="mx-3 mt-3 overflow-hidden rounded-2 bg-white shadow-card">
+      <view class="border-b border-b-solid border-b-slate-100 px-4 pb-3 pt-4">
+        <text class="text-sm font-medium text-slate-950">{{ $t('order.itemsTitle') }}</text>
+      </view>
       <view class="flex flex-col gap-4 p-4">
         <view
           v-for="item in order.items"
@@ -357,8 +530,7 @@ function onCopyOrderCode() {
           class="flex gap-4 items-start"
         >
           <view
-            class="shrink-0 rounded-1.5 overflow-hidden bg-slate-100 w-20 h-20"
-            style="border: 1rpx solid rgba(238, 43, 43, 0.06)"
+            class="shrink-0 rounded-1.5 overflow-hidden bg-slate-100 w-20 h-20 border border-solid border-brand/5"
           >
             <image
               v-if="item.itemImageUrl"
@@ -381,7 +553,7 @@ function onCopyOrderCode() {
               </text>
             </view>
             <view class="flex items-end justify-between">
-              <text class="text-base text-brand font-bold">
+              <text class="text-base font-semibold text-slate-950">
                 {{ formatCurrency(item.unitPrice) }}
               </text>
               <text class="text-xs text-slate-400">x {{ item.quantity }}</text>
@@ -390,10 +562,7 @@ function onCopyOrderCode() {
         </view>
       </view>
 
-      <view
-        class="flex flex-col gap-3 px-4 pt-4 pb-4"
-        style="border-top: 1rpx solid rgba(238, 43, 43, 0.06)"
-      >
+      <view class="flex flex-col gap-3 border-t border-t-solid border-t-slate-100 px-4 pb-4 pt-4">
         <view class="flex items-center justify-between">
           <text class="text-sm text-slate-500">{{ $t('order.productTotal') }}</text>
           <text class="text-sm text-slate-950">{{ formatCurrency(subtotal) }}</text>
@@ -401,32 +570,38 @@ function onCopyOrderCode() {
         <view class="flex items-center justify-between">
           <text class="text-sm text-slate-500">{{ $t('order.freight') }}</text>
           <text class="text-sm text-slate-950">
-            {{ shippingFee > 0 ? formatCurrency(shippingFee) : $t('checkout.freeShipping') }}
+            {{
+              shippingFee > 0
+                ? formatCurrency(shippingFee)
+                : virtualOnlyOrder
+                  ? $t('checkout.noShipping')
+                  : $t('checkout.freeShipping')
+            }}
           </text>
         </view>
-        <view class="flex items-center justify-between pt-1">
-          <text class="text-sm text-slate-950">{{ $t('order.total') }}</text>
+        <view
+          class="flex items-center justify-between border-t border-t-solid border-t-slate-100 pt-3"
+        >
+          <text class="text-sm font-medium text-slate-950">{{ $t('order.total') }}</text>
           <text class="text-xl text-brand font-bold">{{ formatCurrency(order.totalAmount) }}</text>
         </view>
       </view>
     </view>
 
-    <view class="mx-3 mt-3 bg-white rounded-2 p-4 shadow-card border border-solid border-brand/5">
-      <view class="flex items-center gap-2 mb-4">
-        <view class="rounded-full bg-brand w-1 h-4" />
+    <view class="mx-3 mt-3 rounded-2 bg-white p-4 shadow-card">
+      <view class="mb-4 flex items-center">
         <text class="text-sm text-slate-950 font-medium">{{ $t('order.infoTitle') }}</text>
       </view>
 
       <view class="flex flex-col gap-3">
         <view class="flex items-center">
-          <text class="text-xs text-slate-500 shrink-0" style="width: 160rpx">{{
-            $t('order.code')
-          }}</text>
-          <text class="text-xs text-slate-950 flex-1 min-w-0" style="word-break: break-all">
+          <text class="text-xs text-slate-500 shrink-0 w-[160rpx]">{{ $t('order.code') }}</text>
+          <text class="text-xs text-slate-950 flex-1 min-w-0 break-all">
             {{ order.orderCode }}
           </text>
           <view
-            class="shrink-0 flex items-center justify-center px-2 py-0.5 rounded-1.5 ml-2 bg-brand/10"
+            role="button"
+            class="ml-2 flex min-h-[64rpx] shrink-0 items-center justify-center px-2"
             @tap="onCopyOrderCode"
           >
             <text class="text-xs text-brand">{{ $t('common.copy') }}</text>

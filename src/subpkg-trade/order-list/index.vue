@@ -173,6 +173,14 @@ function onGoDetail(order: OrderResponse) {
   uni.navigateTo({ url: `/subpkg-trade/order-detail/index?orderCode=${order.orderCode}` });
 }
 
+function showVirtualDeliveryAction(order: OrderResponse) {
+  return (
+    order.paymentStatus === 'PAID' &&
+    !requiresShipping(order) &&
+    !!order.items?.some((item) => item.productVariantSnapshot?.shippingRequired === false)
+  );
+}
+
 const {
   pendingOrderCode,
   submitting: cancelling,
@@ -418,6 +426,14 @@ function goShopping() {
           </text>
 
           <view class="flex items-center gap-2">
+            <view
+              v-if="showVirtualDeliveryAction(order)"
+              class="flex items-center px-3.5 py-2 rounded-full border border-solid border-brand"
+              @tap.stop="onGoDetail(order)"
+            >
+              <text class="text-xs text-brand">{{ $t('order.virtual.viewDelivery') }}</text>
+            </view>
+
             <view
               v-if="showCancel(order)"
               class="flex items-center px-3.5 py-2 rounded-full border border-solid border-slate-200"

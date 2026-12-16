@@ -4,6 +4,7 @@ import type { FulfillmentUcResponse, OrderResponse } from '@halo-dev/api-client'
 export interface OrderDetailData {
   orderData: OrderResponse;
   fulfillData: FulfillmentUcResponse[];
+  fulfillError?: boolean;
 }
 
 interface OrderDetailPageOptions {

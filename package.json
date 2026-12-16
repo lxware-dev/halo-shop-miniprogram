@@ -38,6 +38,8 @@
     "build:quickapp-webview-union": "uni build -p quickapp-webview-union --mode production",
     "test:auth-config": "node --test tests/auth-config.test.mjs",
     "type-check": "vue-tsc --noEmit",
+    "test:virtual-mock": "node scripts/test-virtual-mock.mjs",
+    "test:digital-resource": "node scripts/test-digital-resource.mjs",
     "test:order-cancellation": "node scripts/test-order-cancellation.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
