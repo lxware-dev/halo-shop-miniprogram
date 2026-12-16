@@ -538,9 +538,9 @@ export default defineMock({
 
   /**
    * Available payment methods for an order
-   * GET /apis/mp.api.ecommerce.halo.run/v1alpha1/payment-methods
+   * GET /apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/payment-methods
    */
-  '[GET]/apis/mp.api.ecommerce.halo.run/v1alpha1/payment-methods': () => {
+  '[GET]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/payment-methods': () => {
     return [
       {
         enabled: true,
@@ -627,8 +627,7 @@ export default defineMock({
   }) => {
     const session = sessionStatusMap.get(params.sessionCode);
     if (!session) {
-      // Return SUCCESS for unknown sessionCode values (for example, when entering the result page directly from URL params)
-      return 'SUCCESS';
+      return 'PENDING';
     }
 
     if (session.status === 'CANCELLED') {
