@@ -31,8 +31,10 @@ function loadTypeScript(relativePath, dependencies = {}, globals = {}) {
 }
 
 const payment = loadTypeScript('../src/helpers/payment.ts');
+const orderReceiptHelpers = loadTypeScript('../src/helpers/order-receipt.ts');
 const orderHelpers = loadTypeScript('../src/helpers/order.ts', {
   '@/locales': { translate: (key) => key },
+  '@/helpers/order-receipt': orderReceiptHelpers,
 });
 const pendingOrder = {
   orderCode: 'order-1',
@@ -542,7 +544,7 @@ test('payment result retries payment when order remains payable and opens order 
     const state = scope.run(() => {
       runInNewContext(
         ts.transpileModule(
-          `${script}\nmodule.exports = { primaryActionText, canRetryPay, handlePrimaryAction };`,
+          `${script}\nmodule.exports = { primaryActionText, resultDescription, canRetryPay, handlePrimaryAction };`,
           {
             compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
           },
@@ -589,6 +591,7 @@ test('payment result retries payment when order remains payable and opens order 
   await mountedPayable.onLoad({ orderCode: 'order/1', sessionCode: 'session-1' });
   assert.equal(mountedPayable.state.canRetryPay.value, true);
   assert.equal(mountedPayable.state.primaryActionText.value, 'paymentResult.retryPay');
+  assert.equal(mountedPayable.state.resultDescription.value, 'paymentResult.failDesc');
   mountedPayable.state.handlePrimaryAction();
   assert.deepEqual(mountedPayable.redirects, ['/subpkg-trade/payment/index?orderCode=order%2F1']);
   mountedPayable.stop();
@@ -602,6 +605,7 @@ test('payment result retries payment when order remains payable and opens order 
   await mountedCancelled.onLoad({ orderCode: 'order/1', sessionCode: 'session-1' });
   assert.equal(mountedCancelled.state.canRetryPay.value, false);
   assert.equal(mountedCancelled.state.primaryActionText.value, 'paymentResult.viewOrder');
+  assert.equal(mountedCancelled.state.resultDescription.value, 'paymentResult.failClosedDesc');
   mountedCancelled.state.handlePrimaryAction();
   assert.deepEqual(mountedCancelled.redirects, [
     '/subpkg-trade/order-detail/index?orderCode=order%2F1',

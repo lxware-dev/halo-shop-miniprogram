@@ -29,7 +29,7 @@ const {
   viewPaymentResult,
   dispose,
 } = useOrderPayment();
-const payableAmount = computed(() => order.value?.totalAmount ?? 0);
+const payableAmount = computed(() => order.value?.payableAmount ?? order.value?.totalAmount ?? 0);
 const formattedAmount = computed(() => formatPriceByLocale(payableAmount.value, locale.value));
 const currencySymbol = getCurrencySymbol();
 const paymentActionDisabled = computed(() =>

@@ -13,7 +13,7 @@ const orderCode = shallowRef('');
 const sessionCode = shallowRef('');
 const { t, locale } = useI18n();
 const { order, result, checking, queryFailed, check, dispose } = usePaymentResult();
-const amount = computed(() => order.value?.totalAmount ?? 0);
+const amount = computed(() => order.value?.payableAmount ?? order.value?.totalAmount ?? 0);
 const currencySymbol = getCurrencySymbol();
 const isSuccess = computed(() => result.value === 'success');
 const isPending = computed(() => result.value === 'pending');
@@ -27,13 +27,15 @@ const canRetryPay = computed(() => {
   return canPayNow(order.value);
 });
 const resultTitle = computed(() => t(`paymentResult.${result.value}`));
-const resultDescription = computed(() =>
-  t(
-    queryFailed.value && isPending.value
-      ? 'paymentResult.queryFailed'
-      : `paymentResult.${result.value}Desc`,
-  ),
-);
+const resultDescription = computed(() => {
+  if (queryFailed.value && isPending.value) {
+    return t('paymentResult.queryFailed');
+  }
+  if (result.value === 'fail' && !canRetryPay.value) {
+    return t('paymentResult.failClosedDesc');
+  }
+  return t(`paymentResult.${result.value}Desc`);
+});
 const primaryActionText = computed(() => {
   if (isPending.value) {
     return t(checking.value ? 'paymentResult.checking' : 'paymentResult.checkAgain');
