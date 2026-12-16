@@ -55,8 +55,6 @@ const zhCN = {
   'product.selectSpec': '请选择',
   'product.chooseSpec': '请选择规格',
   'product.notFound': '商品不存在或已下架',
-  'product.freeShipping': '包邮',
-  'product.returnPolicy': '7天无理由退换',
   'product.selectLabel': '选择',
   'product.specLabel': '参数',
   'product.detailTitle': '— 商品详情 —',
