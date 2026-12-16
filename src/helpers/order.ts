@@ -1,5 +1,6 @@
 import type { OrderResponse, OrderItemResponse } from '@halo-dev/api-client';
 import { translate } from '@/locales';
+import { canConfirmOrderReceipt } from '@/helpers/order-receipt';
 
 /**
  * Whether the order requires logistics delivery
@@ -215,7 +216,10 @@ export function canPayNow(order: OrderResponse): boolean {
  * Whether to show the "Cancel Order" button
  */
 export function canCancelOrder(order: OrderResponse): boolean {
-  return order.paymentStatus === 'PENDING' && order.status === 'OPEN';
+  return (
+    order.status === 'OPEN' &&
+    (order.paymentStatus === 'PENDING' || order.paymentStatus === 'AUTHORIZING')
+  );
 }
 
 /**
@@ -233,12 +237,7 @@ export function canViewLogistics(order: OrderResponse): boolean {
  * Whether to show the "Confirm Receipt" button
  */
 export function canConfirmReceive(order: OrderResponse): boolean {
-  return (
-    requiresShipping(order) &&
-    order.paymentStatus === 'PAID' &&
-    (order.fulfillmentStatus === 'PROCESSING' || order.fulfillmentStatus === 'FULFILLED') &&
-    order.status === 'OPEN'
-  );
+  return canConfirmOrderReceipt(order, requiresShipping(order));
 }
 
 /**
