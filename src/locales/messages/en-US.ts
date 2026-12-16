@@ -108,6 +108,55 @@ const enUS = {
   'checkout.selectAddress': 'Please select a shipping address',
   'checkout.emptyItems': 'No items to checkout',
   'checkout.submitMissingOrderCode': 'Submitted, but order code was not returned',
+  'checkout.pricingFailed': 'Failed to update checkout. Please retry.',
+  'checkout.businessRejected':
+    'Item stock, price, or purchase limit changed. Please adjust and try again.',
+  'checkout.reprice': 'Refresh price',
+  'checkout.modifyItems': 'Back to edit',
+  'checkout.fallbackProductTitle': 'Item to checkout',
+  'checkout.issueTag.unavailable': 'Unavailable',
+  'checkout.issueTag.inquiry': 'Inquiry only',
+  'checkout.issueTag.outOfStock': 'Sold out',
+  'checkout.issueTag.insufficientStock': 'Low stock',
+  'checkout.issueTag.exceedsMaxPerOrder': 'Limit reached',
+  'checkout.issueTag.exceedsMaxPerUser': 'Limit reached',
+  'checkout.issueItem.unavailable': 'This item is unavailable',
+  'checkout.issueItem.inquiry': 'Contact sales to order',
+  'checkout.issueItem.outOfStock': 'Out of stock',
+  'checkout.issueItem.insufficientStock': defineNamedMessage(
+    (named) => `Up to ${named('limit')} available`,
+  ),
+  'checkout.issueItem.exceedsMaxPerOrder': defineNamedMessage(
+    (named) => `Up to ${named('limit')} per order`,
+  ),
+  'checkout.issueItem.exceedsMaxPerUser': defineNamedMessage(
+    (named) => `Up to ${named('limit')} per customer`,
+  ),
+  'checkout.issueBanner.unavailable': defineNamedMessage(
+    (named) => `${named('name')} is unavailable`,
+  ),
+  'checkout.issueBanner.inquiry': defineNamedMessage(
+    (named) => `${named('name')} requires inquiry`,
+  ),
+  'checkout.issueBanner.outOfStock': defineNamedMessage(
+    (named) => `${named('name')} is out of stock`,
+  ),
+  'checkout.issueBanner.insufficientStock': defineNamedMessage(
+    (named) => `${named('name')}: max ${named('limit')} available`,
+  ),
+  'checkout.issueBanner.exceedsMaxPerOrder': defineNamedMessage(
+    (named) => `${named('name')}: max ${named('limit')} per order`,
+  ),
+  'checkout.issueBanner.exceedsMaxPerUser': defineNamedMessage(
+    (named) => `${named('name')}: max ${named('limit')} per customer`,
+  ),
+  'checkout.issueBanner.multiple': defineNamedMessage(
+    (named) => `${named('name')} and ${named('count')} items cannot be checked out`,
+  ),
+  'checkout.accountChanged': 'Account changed. Please start checkout again.',
+  'checkout.returnCart': 'Return to cart',
+  'checkout.submitUncertain': 'Your order may have been created. Please check your orders.',
+  'checkout.reviewOrders': 'View orders',
   'checkout.submitFailed': 'Submit failed. Please try again.',
   'checkout.addAddress': 'Add a shipping address',
   'checkout.addAddressDesc': 'Tap to select or add an address',

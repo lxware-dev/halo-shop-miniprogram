@@ -344,7 +344,8 @@ function handleBuyNow() {
   if (!validatePurchaseQuantity()) {
     return;
   }
-  const targetUrl = `/subpkg-trade/confirm/index?variantId=${selectedVariant.value.id}&quantity=${quantity.value}`;
+  const productIdQuery = product.value?.id ? `&productId=${product.value.id}` : '';
+  const targetUrl = `/subpkg-trade/confirm/index?variantId=${selectedVariant.value.id}&quantity=${quantity.value}${productIdQuery}`;
   if (!requireAuth({ redirectUrl: targetUrl })) {
     return;
   }

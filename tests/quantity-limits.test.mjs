@@ -219,7 +219,10 @@ test('product actions allow an untracked zero-stock SKU and send its selected qu
   await h.page.handleAddToCart();
   h.page.handleBuyNow();
   assert.deepEqual(h.calls.adds, [[10, 3]]);
-  assert.equal(h.calls.navigations[0], '/subpkg-trade/confirm/index?variantId=10&quantity=3');
+  assert.equal(
+    h.calls.navigations[0],
+    '/subpkg-trade/confirm/index?variantId=10&quantity=3&productId=1',
+  );
   h.stop();
 });
 
@@ -250,7 +253,10 @@ test('switching to a lower-limit SKU clamps the quantity before buy-now navigati
   h.page.selectedSpecs.value = { Size: 'L' };
   assert.equal(h.page.quantity.value, 2);
   h.page.handleBuyNow();
-  assert.equal(h.calls.navigations[0], '/subpkg-trade/confirm/index?variantId=11&quantity=2');
+  assert.equal(
+    h.calls.navigations[0],
+    '/subpkg-trade/confirm/index?variantId=11&quantity=2&productId=1',
+  );
   h.stop();
 });
 
@@ -871,7 +877,10 @@ test('clearing an already-selected product spec unlocks another diagonal SKU wit
   await h.page.handleAddToCart();
   h.page.handleBuyNow();
   assert.deepEqual(h.calls.adds, [[39, 7]]);
-  assert.equal(h.calls.navigations[0], '/subpkg-trade/confirm/index?variantId=39&quantity=7');
+  assert.equal(
+    h.calls.navigations[0],
+    '/subpkg-trade/confirm/index?variantId=39&quantity=7&productId=11',
+  );
   selector.stop();
   h.stop();
 });
