@@ -139,6 +139,7 @@
         {
           "path": "order-detail/index",
           "style": {
+            "enablePullDownRefresh": true,
             "navigationBarTitleText": "订单详情",
             "navigationBarBackgroundColor": "#FFFFFF",
             "navigationBarTextStyle": "black"
@@ -147,7 +148,8 @@
         {
           "path": "logistics/index",
           "style": {
-            "navigationBarTitleText": "物流详情",
+            "navigationBarTitleText": "发货信息",
+            "enablePullDownRefresh": true,
             "navigationBarBackgroundColor": "#FFFFFF",
             "navigationBarTextStyle": "black"
           }
@@ -163,8 +165,7 @@
           "style": {
             "navigationBarTitleText": "消息中心",
             "navigationBarBackgroundColor": "#FFFFFF",
-            "navigationBarTextStyle": "black",
-            "enablePullDownRefresh": true
+            "navigationBarTextStyle": "black"
           }
         },
         {

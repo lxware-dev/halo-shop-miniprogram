@@ -37,6 +37,7 @@ function read(relativePath) {
   return readFileSync(new URL(relativePath, import.meta.url), 'utf8');
 }
 const helpers = evaluate(read('../src/helpers/inquiry.ts'));
+const quantityHelpers = evaluate(read('../src/helpers/quantity.ts'));
 const contact = { type: 'LINK', label: 'Sales', linkUrl: 'tel:123' };
 const inquiryVariant = {
   id: 101,
@@ -250,6 +251,7 @@ function detailHarness(productType = 'PHYSICAL', productOverrides = {}) {
           formatShareImageUrl: (url) => `https://shop.test${url}`,
         },
         '@/helpers/inquiry': helpers,
+        '@/helpers/quantity': quantityHelpers,
         '@/helpers/product': {
           isExternalProduct: (value) => value.productType === 'EXTERNAL',
           openExternalProduct: (value) => calls.external.push(value),
@@ -479,6 +481,7 @@ function cartInquiryHarness({ items = [], productData = null } = {}) {
         },
         '@/composables/useProductInquiry': { useProductInquiry: () => h.inquiry },
         '@/helpers/inquiry': helpers,
+        '@/helpers/quantity': quantityHelpers,
         '@/helpers/order': { getSpecText: () => '' },
         '@/helpers/icon': { ICON_COLOR: {} },
         '@/helpers/image': { formatImageUrlWithThumbnail: (url) => url },
@@ -692,4 +695,15 @@ test('spec-less inquiry products hide the empty spec row and populate WeChat con
   assert.equal(multiInquiry.page.selectionRowText.value, 'Style: Custom');
   assert.equal(multiInquiry.page.contactMessageCard.value.title, '定制方案（Style: Custom）');
   multiInquiry.dispose();
+});
+
+test('search recommendation grid reuses ProductCard so inquiry products never show zero currency', () => {
+  const searchSource = read('../src/subpkg-product/search/index.vue');
+  assert.equal(
+    searchSource.includes("import ProductCard from '@/components/business/ProductCard.vue';"),
+    true,
+  );
+  assert.equal(searchSource.includes('<ProductCard'), true);
+  assert.equal(searchSource.includes(':show-add-cart="false"'), true);
+  assert.equal(searchSource.includes('formatPrice(product.minPrice)'), false);
 });

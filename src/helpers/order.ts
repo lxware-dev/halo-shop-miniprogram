@@ -1,5 +1,6 @@
 import type { OrderResponse, OrderItemResponse } from '@halo-dev/api-client';
 import { translate } from '@/locales';
+import { canConfirmOrderReceipt } from '@/helpers/order-receipt';
 
 /**
  * Whether the order requires logistics delivery
@@ -58,7 +59,7 @@ const ORDER_STATUS_INFO_PRESETS = {
     label: 'order.status.partialRefunded',
     textClass: 'text-amber-700',
     bgClass: 'bg-amber-100',
-    heroBgClass: 'bg-amber-500',
+    heroBgClass: 'order-hero-warning',
     subtitle: 'order.status.partialRefundedSubtitle',
   },
   COMPLETED: {
@@ -79,21 +80,21 @@ const ORDER_STATUS_INFO_PRESETS = {
     label: 'order.status.authorizingPayment',
     textClass: 'text-blue-700',
     bgClass: 'bg-blue-100',
-    heroBgClass: 'bg-blue-500',
+    heroBgClass: 'order-hero-info',
     subtitle: 'order.status.authorizingPaymentSubtitle',
   },
   PAID: {
     label: 'order.status.paid',
     textClass: 'text-blue-700',
     bgClass: 'bg-blue-100',
-    heroBgClass: 'bg-blue-500',
+    heroBgClass: 'order-hero-info',
     subtitle: 'order.status.paidSubtitle',
   },
   PAID_NO_SHIPPING: {
     label: 'order.status.paid',
     textClass: 'text-blue-700',
     bgClass: 'bg-blue-100',
-    heroBgClass: 'bg-blue-500',
+    heroBgClass: 'order-hero-info',
     subtitle: 'order.status.paidNoShippingSubtitle',
   },
   PENDING_FULFILLMENT: {
@@ -114,7 +115,7 @@ const ORDER_STATUS_INFO_PRESETS = {
     label: 'order.status.paymentFailed',
     textClass: 'text-red-700',
     bgClass: 'bg-red-100',
-    heroBgClass: 'bg-red-500',
+    heroBgClass: 'order-hero-danger',
     subtitle: 'order.status.paymentFailedSubtitle',
   },
   EXPIRED: {
@@ -215,7 +216,10 @@ export function canPayNow(order: OrderResponse): boolean {
  * Whether to show the "Cancel Order" button
  */
 export function canCancelOrder(order: OrderResponse): boolean {
-  return order.paymentStatus === 'PENDING' && order.status === 'OPEN';
+  return (
+    order.status === 'OPEN' &&
+    (order.paymentStatus === 'PENDING' || order.paymentStatus === 'AUTHORIZING')
+  );
 }
 
 /**
@@ -233,12 +237,7 @@ export function canViewLogistics(order: OrderResponse): boolean {
  * Whether to show the "Confirm Receipt" button
  */
 export function canConfirmReceive(order: OrderResponse): boolean {
-  return (
-    requiresShipping(order) &&
-    order.paymentStatus === 'PAID' &&
-    (order.fulfillmentStatus === 'PROCESSING' || order.fulfillmentStatus === 'FULFILLED') &&
-    order.status === 'OPEN'
-  );
+  return canConfirmOrderReceipt(order, requiresShipping(order));
 }
 
 /**
