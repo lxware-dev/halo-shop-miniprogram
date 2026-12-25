@@ -7,14 +7,17 @@ import TIcon from '@tdesign/uniapp/icon/icon.vue';
 import AppLoadError from '@/components/common/AppLoadError.vue';
 import AppContactButton from '@/components/common/AppContactButton.vue';
 import RichContent from '@/components/common/RichContent.vue';
+import ProductCard from '@/components/business/ProductCard.vue';
 import { productApi } from '@/api/modules/product';
+import { shopApi } from '@/api/modules/shop';
 import { useAppConfig } from '@/config';
 import { ICON_COLOR } from '@/helpers/icon';
 import { useAuth } from '@/hooks/useAuth';
 import { useCart } from '@/hooks/useCart';
 import { usePageShare } from '@/hooks/usePageShare';
-import { useQuery } from '@/hooks/useRequest';
+import { sendRequest, useQuery } from '@/hooks/useRequest';
 import SkuSelector from '@/components/business/SkuSelector.vue';
+import { loadRelatedProductsForProduct } from '@/helpers/related-products';
 import type {
   ProductResponse,
   ProductVariantResponse,
@@ -59,6 +62,45 @@ const {
   { immediate: false },
 );
 const loadError = computed(() => !!productError.value);
+
+const relatedProducts = ref<ProductResponse[]>([]);
+let relatedRequestToken = 0;
+
+async function loadRelatedProducts(data: ProductResponse) {
+  const token = ++relatedRequestToken;
+  try {
+    const items = await loadRelatedProductsForProduct(data, {
+      fetchProduct: (id) =>
+        sendRequest(
+          productApi.getProduct(id, {
+            includeVariants: false,
+            includeContent: false,
+            includeImages: false,
+          }),
+        ),
+      fetchProductsByCategory: async (categoryId, size) => {
+        const result = await sendRequest(productApi.getProducts({ categoryId, size }));
+        return result.items ?? [];
+      },
+      fetchShopSetting: () => sendRequest(shopApi.getShopConfig()),
+    });
+    if (token !== relatedRequestToken) {
+      return;
+    }
+    relatedProducts.value = items;
+  } catch {
+    if (token === relatedRequestToken) {
+      relatedProducts.value = [];
+    }
+  }
+}
+
+function goToRelatedProduct(item: ProductResponse) {
+  if (!item.id) {
+    return;
+  }
+  uni.navigateTo({ url: `/subpkg-product/detail/index?id=${item.id}` });
+}
 
 const selectedSpecs = ref<Record<string, string>>({});
 
@@ -264,6 +306,8 @@ async function loadProduct() {
   if (!productId.value) {
     return;
   }
+  relatedRequestToken += 1;
+  relatedProducts.value = [];
   try {
     const data = await runProduct({
       id: productId.value,
@@ -287,6 +331,7 @@ async function loadProduct() {
       });
       selectedSpecs.value = specs;
     }
+    void loadRelatedProducts(data);
   } catch {
     // ignore
   }
@@ -473,6 +518,24 @@ function onBannerChange(e: { detail: { current: number } }) {
         :html="product.content"
         class-name="w-full text-slate-700 text-sm leading-[1.8]"
       />
+    </view>
+
+    <view v-if="relatedProducts.length" class="mt-2 bg-white px-4 py-4">
+      <view class="mb-3 flex items-center justify-between">
+        <text class="text-slate-950 text-base font-bold">{{ $t('product.relatedTitle') }}</text>
+      </view>
+      <scroll-view scroll-x :show-scrollbar="false" class="w-full whitespace-nowrap">
+        <view class="inline-flex items-stretch gap-3">
+          <view v-for="item in relatedProducts" :key="item.id" class="w-36 shrink-0">
+            <ProductCard
+              :product="item"
+              :show-add-cart="false"
+              class="h-full"
+              @select="goToRelatedProduct"
+            />
+          </view>
+        </view>
+      </scroll-view>
     </view>
 
     <SkuSelector
