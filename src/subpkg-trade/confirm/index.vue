@@ -11,6 +11,7 @@ import { addressApi } from '@/api/modules/address';
 import { sendRequest, useQuery } from '@/hooks/useRequest';
 import { formatPrice, formatCurrency, maskPhone, joinName, joinAddress } from '@/utils/format';
 import { getSpecText } from '@/helpers/order';
+import { getShippingMethodText } from '@/helpers/checkout';
 import type {
   CheckoutContextResponse,
   CheckoutItemResponse,
@@ -153,10 +154,19 @@ const shippingFee = computed(() => context.value?.calculateResult?.shippingFeeAm
 const totalDiscountAmount = computed(
   () => context.value?.calculateResult?.totalDiscountAmount ?? 0,
 );
+const discountAmount = computed(() => context.value?.calculateResult?.discountAmount ?? 0);
+const couponDiscountAmount = computed(
+  () => context.value?.calculateResult?.couponDiscountAmount ?? 0,
+);
+const totalSavings = computed(
+  () => totalDiscountAmount.value + discountAmount.value + couponDiscountAmount.value,
+);
 
 const payableAmount = computed(() => context.value?.calculateResult?.payableAmount ?? 0);
 const isShippingRequired = computed(() => context.value?.isShippingRequired !== false);
+const shippingPending = computed(() => context.value?.calculateResult?.shippingPending === true);
 const shippingDetails = computed(() => context.value?.calculateResult?.shippingDetails ?? []);
+const shippingMethodText = computed(() => getShippingMethodText(shippingDetails.value));
 
 const addressDisplayName = computed(() => {
   if (selectedAddress.value) {
@@ -291,16 +301,9 @@ function buildSubmitItems(source: MpCheckoutSubmitRequest['source']) {
       .map((item, index) => ({
         cartItemId: item.cartItemId,
         quantity: item.quantity ?? items.value[index]?.quantity ?? 1,
-        selectedShippingRateId: items.value[index]?.selectedShippingRateId,
       }))
       .filter(
-        (
-          item,
-        ): item is {
-          cartItemId: number;
-          quantity: number;
-          selectedShippingRateId: number | undefined;
-        } =>
+        (item): item is { cartItemId: number; quantity: number } =>
           typeof item.cartItemId === 'number' &&
           Number.isInteger(item.quantity) &&
           item.quantity > 0,
@@ -311,16 +314,10 @@ function buildSubmitItems(source: MpCheckoutSubmitRequest['source']) {
     .map((item) => ({
       productVariantId: item.productVariant?.id,
       quantity: item.quantity ?? 1,
-      selectedShippingRateId: item.selectedShippingRateId,
     }))
     .filter(
-      (
-        item,
-      ): item is {
-        productVariantId: number;
-        quantity: number;
-        selectedShippingRateId: number | undefined;
-      } => typeof item.productVariantId === 'number',
+      (item): item is { productVariantId: number; quantity: number } =>
+        typeof item.productVariantId === 'number',
     );
 }
 
@@ -495,25 +492,43 @@ async function handleSubmit() {
             {{
               !isShippingRequired
                 ? $t('checkout.noShipping')
-                : shippingFee > 0
-                  ? formatCurrency(shippingFee, { withSpace: true })
-                  : $t('checkout.freeShipping')
+                : shippingPending
+                  ? $t('checkout.shippingPending')
+                  : shippingFee > 0
+                    ? formatCurrency(shippingFee, { withSpace: true })
+                    : $t('checkout.freeShipping')
             }}
           </text>
         </view>
 
         <view
-          v-if="shippingDetails.length"
+          v-if="isShippingRequired && !shippingPending && shippingDetails.length"
           class="flex items-center justify-between py-4 border-0 border-t border-solid border-slate-50"
         >
           <text class="text-slate-950 text-sm">{{ $t('checkout.shippingMethod') }}</text>
           <text class="text-slate-500 text-sm text-right max-w-60 line-clamp-2">
-            {{
-              shippingDetails[0].shippingRateName ||
-              shippingDetails[0].description ||
-              $t('checkout.standardShipping')
-            }}
+            {{ shippingMethodText || $t('checkout.standardShipping') }}
           </text>
+        </view>
+
+        <view
+          v-if="discountAmount > 0"
+          class="flex items-center justify-between py-4 border-0 border-t border-solid border-slate-50"
+        >
+          <text class="text-slate-950 text-sm">{{ $t('checkout.orderDiscount') }}</text>
+          <text class="text-brand text-sm"
+            >-{{ formatCurrency(discountAmount, { withSpace: true }) }}</text
+          >
+        </view>
+
+        <view
+          v-if="couponDiscountAmount > 0"
+          class="flex items-center justify-between py-4 border-0 border-t border-solid border-slate-50"
+        >
+          <text class="text-slate-950 text-sm">{{ $t('checkout.couponDiscount') }}</text>
+          <text class="text-brand text-sm"
+            >-{{ formatCurrency(couponDiscountAmount, { withSpace: true }) }}</text
+          >
         </view>
 
         <view class="flex items-center gap-3 py-4 border-0 border-t border-solid border-slate-50">
@@ -551,8 +566,8 @@ async function handleSubmit() {
             {{ formatPrice(payableAmount) }}
           </text>
         </view>
-        <text v-if="totalDiscountAmount > 0" class="text-slate-400 text-2.5">
-          {{ $t('checkout.discount', { amount: formatCurrency(totalDiscountAmount) }) }}
+        <text v-if="totalSavings > 0" class="text-slate-400 text-2.5">
+          {{ $t('checkout.discount', { amount: formatCurrency(totalSavings) }) }}
         </text>
       </view>
 
