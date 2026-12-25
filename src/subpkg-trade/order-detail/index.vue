@@ -102,6 +102,11 @@ const refunds = computed(() => sortRefundsNewestFirst(detailData.value?.refundDa
 const refundError = computed(() => Boolean(detailData.value?.refundError));
 const latestRefund = computed(() => refunds.value[0]);
 const pendingWebhookDeliveries = computed(() => getPendingWebhookDeliveries(order.value?.items));
+const appliedCoupons = computed(() => order.value?.appliedCoupons ?? []);
+const orderDiscountLabel = computed(() => {
+  const discountName = order.value?.discountName?.trim();
+  return discountName ? t('order.orderDiscountNamed', { name: discountName }) : t('order.discount');
+});
 
 onLoad((options) => {
   setOrderCode(options?.orderCode ?? '');
@@ -576,13 +581,27 @@ async function onOpenDigitalResource(resource: CustomerDigitalResourceUcResponse
           </text>
         </view>
         <view v-if="amountSummary.discountAmount > 0" class="flex items-center justify-between">
-          <text class="text-sm text-slate-500">{{ $t('order.discount') }}</text>
+          <text class="text-sm text-slate-500">{{ orderDiscountLabel }}</text>
           <text class="text-sm text-brand"
             >-{{ formatCurrency(amountSummary.discountAmount) }}</text
           >
         </view>
+        <template v-if="appliedCoupons.length">
+          <view
+            v-for="(coupon, index) in appliedCoupons"
+            :key="coupon.customerCouponId ?? index"
+            class="flex items-center justify-between gap-3"
+          >
+            <text class="text-sm text-slate-500 min-w-0">
+              {{ coupon.couponName || $t('order.couponDiscount') }}
+            </text>
+            <text class="text-sm text-brand shrink-0"
+              >-{{ formatCurrency(coupon.discountAmount) }}</text
+            >
+          </view>
+        </template>
         <view
-          v-if="amountSummary.couponDiscountAmount > 0"
+          v-else-if="amountSummary.couponDiscountAmount > 0"
           class="flex items-center justify-between"
         >
           <text class="text-sm text-slate-500">{{ $t('order.couponDiscount') }}</text>
