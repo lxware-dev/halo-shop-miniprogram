@@ -2,6 +2,7 @@ import { alovaInst } from '@/utils/request';
 import type { ProductResponse } from '@halo-dev/api-client';
 import type { PageQuery, ListResult } from '@/types/api';
 import type { FilterGroup } from '@/types/filter';
+import { buildProductListQueryString } from '@/helpers/product-query';
 
 const api = alovaInst;
 const PRODUCT_PAGE_OFFSET = 1;
@@ -15,6 +16,7 @@ function normalizePage(page?: number) {
 
 export interface ProductListQuery extends PageQuery {
   categoryId?: number;
+  tag?: string | string[];
   minPrice?: number;
   maxPrice?: number;
 }
@@ -23,13 +25,20 @@ export const productApi = {
   /**
    * Fetch paginated product list
    */
-  getProducts: (query?: ProductListQuery) =>
-    api.Get<ListResult<ProductResponse>>('/apis/mp.api.ecommerce.halo.run/v1alpha1/products', {
-      params: {
-        ...query,
-        page: normalizePage(query?.page),
-      },
-    }),
+  getProducts: (query?: ProductListQuery) => {
+    const search = buildProductListQueryString({
+      page: normalizePage(query?.page),
+      size: query?.size,
+      categoryId: query?.categoryId,
+      keyword: query?.keyword,
+      sort: query?.sort,
+      tag: query?.tag,
+      minPrice: query?.minPrice,
+      maxPrice: query?.maxPrice,
+    });
+    const path = '/apis/mp.api.ecommerce.halo.run/v1alpha1/products';
+    return api.Get<ListResult<ProductResponse>>(search ? `${path}?${search}` : path);
+  },
 
   /**
    * Fetch product details by ID (user-facing)

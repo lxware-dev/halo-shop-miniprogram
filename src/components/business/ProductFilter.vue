@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
-import type { FilterGroup, FilterValue } from '@/types/filter';
+import type { FilterGroup, FilterValue, FilterValueItem } from '@/types/filter';
 
 export type { FilterValue };
 
@@ -16,7 +16,9 @@ const emit = defineEmits<{
   confirm: [value: FilterValue];
 }>();
 
-const selectedValues = ref<Record<string, string | number | undefined>>({});
+type SelectedValue = FilterValueItem | FilterValueItem[] | undefined;
+
+const selectedValues = ref<Record<string, SelectedValue>>({});
 const minPriceInput = ref('');
 const maxPriceInput = ref('');
 
@@ -28,7 +30,15 @@ const entered = ref(false);
 function initState() {
   const init = props.initialValue ?? {};
   const groupKeys = (props.filterGroups ?? []).map((g) => g.key);
-  selectedValues.value = Object.fromEntries(groupKeys.map((key) => [key, init[key]]));
+  selectedValues.value = Object.fromEntries(
+    groupKeys.map((key) => {
+      const value = init[key];
+      if (Array.isArray(value)) {
+        return [key, [...value]];
+      }
+      return [key, value];
+    }),
+  );
   minPriceInput.value = init.minPrice != null ? String(init.minPrice) : '';
   maxPriceInput.value = init.maxPrice != null ? String(init.maxPrice) : '';
   expandedGroups.value = Object.fromEntries(groupKeys.map((key) => [key, true]));
@@ -68,7 +78,16 @@ function reset() {
 }
 
 function confirm() {
-  const result: FilterValue = { ...selectedValues.value };
+  const result: FilterValue = {};
+  for (const [key, value] of Object.entries(selectedValues.value)) {
+    if (Array.isArray(value)) {
+      if (value.length) {
+        result[key] = [...value];
+      }
+    } else if (value != null) {
+      result[key] = value;
+    }
+  }
   const min = Number.parseFloat(minPriceInput.value);
   const max = Number.parseFloat(maxPriceInput.value);
   if (!Number.isNaN(min) && min >= 0) {
@@ -81,8 +100,31 @@ function confirm() {
   close();
 }
 
-function selectOption(groupKey: string, value: string | number) {
+function isMultipleGroup(groupKey: string) {
+  return props.filterGroups?.find((group) => group.key === groupKey)?.type === 'multiple';
+}
+
+function isOptionSelected(groupKey: string, value: FilterValueItem) {
+  const selected = selectedValues.value[groupKey];
+  return Array.isArray(selected) ? selected.includes(value) : selected === value;
+}
+
+function hasGroupSelection(groupKey: string) {
+  const selected = selectedValues.value[groupKey];
+  return Array.isArray(selected) ? selected.length > 0 : selected != null && selected !== '';
+}
+
+function selectOption(groupKey: string, value: FilterValueItem) {
   const current = selectedValues.value[groupKey];
+  if (isMultipleGroup(groupKey)) {
+    const list = Array.isArray(current) ? current : current != null ? [current] : [];
+    const next = list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+    selectedValues.value = {
+      ...selectedValues.value,
+      [groupKey]: next.length ? next : undefined,
+    };
+    return;
+  }
   selectedValues.value = {
     ...selectedValues.value,
     [groupKey]: current === value ? undefined : value,
@@ -128,7 +170,7 @@ function toggleGroup(key: string) {
               <view class="flex items-center gap-1.5">
                 <text class="text-slate-950 text-3.5 font-medium">{{ group.label }}</text>
                 <view
-                  v-if="selectedValues[group.key] != null"
+                  v-if="hasGroupSelection(group.key)"
                   class="w-1.5 h-1.5 rounded-full bg-brand"
                 />
               </view>
@@ -149,7 +191,7 @@ function toggleGroup(key: string) {
                   :key="option.value"
                   class="flex items-center justify-center px-3.5 py-2.5 rounded-1 w-[calc(50%-8rpx)] box-border"
                   :class="
-                    selectedValues[group.key] === option.value
+                    isOptionSelected(group.key, option.value)
                       ? 'border border-solid border-brand bg-brand/10'
                       : 'border border-solid border-transparent bg-slate-100'
                   "
@@ -158,7 +200,7 @@ function toggleGroup(key: string) {
                   <text
                     class="text-sm font-medium text-center"
                     :class="
-                      selectedValues[group.key] === option.value ? 'text-brand' : 'text-slate-950'
+                      isOptionSelected(group.key, option.value) ? 'text-brand' : 'text-slate-950'
                     "
                   >
                     {{ option.label }}
