@@ -8,7 +8,7 @@ export interface OrderReceiptTimes {
   confirmAt?: string;
 }
 
-function getServerTimestamp(value?: string): string | undefined {
+export function getServerTimestamp(value?: string): string | undefined {
   const timestamp = value?.trim();
   const match = timestamp ? SERVER_TIMESTAMP_REGEXP.exec(timestamp) : null;
   if (!timestamp || !match || !Number.isFinite(Date.parse(timestamp))) {
