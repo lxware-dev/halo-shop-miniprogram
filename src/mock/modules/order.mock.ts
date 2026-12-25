@@ -8,6 +8,8 @@ import type {
   ProductVariantSnapshot,
   PaymentMethodPublicResponse,
   FulfillmentUcResponse,
+  RefundCreateRequest,
+  RefundUcResponse,
 } from '@halo-dev/api-client';
 import {
   FulfillmentUcResponseStatusEnum,
@@ -164,8 +166,87 @@ const CANCELLATION_ORDERS: OrderResponse[] = [
     status: 'OPEN',
     paymentStatus: 'PAID',
     fulfillmentStatus: 'PENDING',
+    paidAt: new Date().toISOString(),
   },
 ];
+
+const REFUNDABLE_ITEM: OrderItemResponse = {
+  productId: 911,
+  productVariantId: 9111,
+  itemTitle: '示例退款商品',
+  unitPrice: 99,
+  quantity: 1,
+  fulfilledQuantity: 0,
+  refundedQuantity: 0,
+  productVariantSnapshot: { productVariantId: 9111, shippingRequired: true },
+};
+
+const REFUND_ORDERS: OrderResponse[] = [
+  {
+    orderCode: 'MOCK-REFUND-REQUESTED',
+    status: 'OPEN',
+    paymentStatus: 'PAID',
+    fulfillmentStatus: 'PENDING',
+    refundStatus: 'REQUESTED',
+    subtotalAmount: 99,
+    shippingAmount: 0,
+    discountAmount: 0,
+    couponDiscountAmount: 0,
+    totalAmount: 99,
+    items: [REFUNDABLE_ITEM],
+    shippingAddress: generateShippingAddress(),
+    createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+    paidAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+  },
+  {
+    orderCode: 'MOCK-REFUNDED',
+    status: 'OPEN',
+    paymentStatus: 'REFUNDED',
+    fulfillmentStatus: 'PENDING',
+    refundStatus: 'FULL',
+    subtotalAmount: 99,
+    shippingAmount: 0,
+    discountAmount: 0,
+    couponDiscountAmount: 0,
+    totalAmount: 99,
+    items: [{ ...REFUNDABLE_ITEM, refundedQuantity: 1 }],
+    shippingAddress: generateShippingAddress(),
+    createdAt: new Date(Date.now() - 3 * 24 * 3600_000).toISOString(),
+    paidAt: new Date(Date.now() - 3 * 24 * 3600_000).toISOString(),
+  },
+];
+
+const refundRecords = new Map<string, RefundUcResponse[]>([
+  [
+    'MOCK-REFUND-REQUESTED',
+    [
+      {
+        refundCode: 'REF-MOCK-REQUESTED',
+        orderCode: 'MOCK-REFUND-REQUESTED',
+        status: 'REQUESTED',
+        totalAmount: 99,
+        reason: '不想要了',
+        requestedAt: new Date(Date.now() - 3600_000).toISOString(),
+      },
+    ],
+  ],
+  [
+    'MOCK-REFUNDED',
+    [
+      {
+        refundCode: 'REF-MOCK-COMPLETED',
+        orderCode: 'MOCK-REFUNDED',
+        status: 'COMPLETED',
+        totalAmount: 99,
+        reason: '商品缺货',
+        requestedAt: new Date(Date.now() - 2 * 24 * 3600_000).toISOString(),
+        completedAt: new Date(Date.now() - 24 * 3600_000).toISOString(),
+        adminNotes: '已原路退回',
+      },
+    ],
+  ],
+]);
+const refundStatusOverrides = new Map<string, NonNullable<OrderResponse['refundStatus']>>();
 
 const VIRTUAL_ITEM: OrderItemResponse = {
   productId: 901,
@@ -315,16 +396,34 @@ function getAllOrders(): OrderResponse[] {
   return [
     ...newOrders.reverse(),
     ...VIRTUAL_ORDERS,
+    ...REFUND_ORDERS,
     ...CANCELLATION_ORDERS,
     ...HISTORICAL_ORDERS,
   ].map((order) => {
     const code = order.orderCode ?? '';
     const cancelledAt = cancelledOrderTimes.get(code);
+    let next = order;
     if (cancelledAt) {
-      return { ...order, status: 'CANCELLED', paymentStatus: 'CANCELLED', updatedAt: cancelledAt };
+      next = { ...next, status: 'CANCELLED', paymentStatus: 'CANCELLED', updatedAt: cancelledAt };
+    } else {
+      const paidAt = paidOrderTimes.get(code);
+      if (paidAt) {
+        next = { ...next, paymentStatus: 'PAID', paidAt, updatedAt: paidAt };
+      }
     }
-    const paidAt = paidOrderTimes.get(code);
-    return paidAt ? { ...order, paymentStatus: 'PAID', paidAt, updatedAt: paidAt } : order;
+
+    const refundStatus = refundStatusOverrides.get(code) ?? next.refundStatus ?? 'NONE';
+    const paidTime = next.paidAt ? Date.parse(next.paidAt) : Number.NaN;
+    const refundDeadlineAt = Number.isFinite(paidTime)
+      ? new Date(paidTime + 7 * 24 * 3600_000).toISOString()
+      : undefined;
+    const canRequestRefund =
+      refundStatus === 'NONE' &&
+      next.status === 'OPEN' &&
+      next.paymentStatus === 'PAID' &&
+      next.fulfillmentStatus === 'PENDING' &&
+      (!refundDeadlineAt || Date.parse(refundDeadlineAt) > Date.now());
+    return { ...next, refundStatus, refundDeadlineAt, canRequestRefund };
   });
 }
 
@@ -383,6 +482,52 @@ export default defineMock({
   '[GET]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}': ({ params }) => {
     const all = getAllOrders();
     return all.find((o) => o.orderCode === params.orderCode) ?? all[0];
+  },
+
+  /**
+   * Refund records for the current user's order
+   * GET /apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/refunds
+   */
+  '[GET]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/refunds': ({ params }) => {
+    return refundRecords.get(params.orderCode) ?? [];
+  },
+
+  /**
+   * Request a whole-order refund before shipment
+   * POST /apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/refunds
+   */
+  '[POST]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/refunds': ({
+    params,
+    data,
+  }) => {
+    const order = getAllOrders().find((item) => item.orderCode === params.orderCode);
+    if (!order) {
+      throw Object.assign(new Error('订单不存在'), { status: 404, title: 'Not Found' });
+    }
+    if (!order.canRequestRefund) {
+      throw Object.assign(new Error('当前订单不支持申请退款'), {
+        status: 400,
+        title: 'Bad Request',
+      });
+    }
+    const reason = (data as RefundCreateRequest | undefined)?.reason?.trim();
+    if (reason && reason.length > 500) {
+      throw Object.assign(new Error('退款原因不能超过 500 字'), {
+        status: 400,
+        title: 'Bad Request',
+      });
+    }
+    const record: RefundUcResponse = {
+      refundCode: `REF${Date.now()}`,
+      orderCode: order.orderCode ?? params.orderCode,
+      status: 'REQUESTED',
+      totalAmount: order.totalAmount ?? 0,
+      reason: reason || undefined,
+      requestedAt: new Date().toISOString(),
+    };
+    refundRecords.set(params.orderCode, [record, ...(refundRecords.get(params.orderCode) ?? [])]);
+    refundStatusOverrides.set(params.orderCode, 'REQUESTED');
+    return record;
   },
 
   '[POST]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/cancel': ({ params }) => {
