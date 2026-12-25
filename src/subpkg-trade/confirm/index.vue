@@ -880,8 +880,8 @@ async function handleSubmit() {
           </view>
         </view>
 
-        <scroll-view scroll-y class="flex-1 px-4" style="max-height: 58vh">
-          <view class="pt-3 pb-4">
+        <scroll-view scroll-y class="flex-1" style="max-height: 58vh">
+          <view class="px-4 pt-3 pb-4">
             <view class="flex items-center justify-between">
               <text class="text-xs font-medium text-slate-500">
                 {{ $t('checkout.coupon.availableTitle') }}
@@ -912,7 +912,7 @@ async function handleSubmit() {
                 @tap="toggleDraftCoupon(coupon.id)"
               >
                 <view
-                  class="w-5 h-5 rounded-full border flex items-center justify-center shrink-0"
+                  class="w-5 h-5 rounded-full border border-solid flex items-center justify-center shrink-0"
                   :class="
                     isDraftCouponSelected(coupon.id) ? 'bg-brand border-brand' : 'border-slate-300'
                   "
@@ -949,7 +949,7 @@ async function handleSubmit() {
             </view>
           </view>
 
-          <view class="pb-4 border-0 border-t border-solid border-slate-100 pt-4">
+          <view class="px-4 pb-4 border-0 border-t border-solid border-slate-100 pt-4">
             <text class="text-xs font-medium text-slate-500">
               {{ $t('checkout.coupon.claimableTitle') }}
             </text>
@@ -1012,7 +1012,7 @@ async function handleSubmit() {
             </view>
           </view>
 
-          <view class="pt-4 pb-6 border-0 border-t border-solid border-slate-100">
+          <view class="px-4 pt-4 pb-6 border-0 border-t border-solid border-slate-100">
             <text class="text-xs font-medium text-slate-500">
               {{ $t('checkout.coupon.discountCodeTitle') }}
             </text>
