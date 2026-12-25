@@ -65,6 +65,7 @@ const zhCN = {
   'product.goBuy': '前往购买',
   'product.customerService': '客服',
   'product.cart': '购物车',
+  'product.relatedTitle': '相关商品',
 
   'sku.perOrderLimit': defineNamedMessage((named) => `每单限购 ${named('count')} 件`),
   'sku.perUserLimit': defineNamedMessage((named) => `每人累计限购 ${named('count')} 件`),

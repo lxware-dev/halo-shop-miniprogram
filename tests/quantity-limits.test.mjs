@@ -175,6 +175,7 @@ async function productHarness(variants = [variant()], productData = product(vari
         '@dcloudio/uni-app': { onLoad() {}, onShareAppMessage() {}, onShareTimeline() {} },
         'vue-i18n': { useI18n: () => ({ t: translation }) },
         '@/api/modules/product': {},
+        '@/api/modules/shop': { shopApi: { getShopConfig: async () => ({}) } },
         '@/config': { useAppConfig: () => ({ business: {}, app: {} }) },
         '@/helpers/icon': {},
         '@/hooks/useAuth': { useAuth: () => ({ requireAuth: () => true }) },
@@ -195,9 +196,11 @@ async function productHarness(variants = [variant()], productData = product(vari
             error: vue.ref(null),
             run: async () => data.value,
           }),
+          sendRequest: async (value) => value,
         },
         '@/helpers/image': {},
         '@/helpers/product': { isExternalProduct: () => false },
+        '@/helpers/related-products': { loadRelatedProductsForProduct: async () => [] },
       },
       {
         uni: {
