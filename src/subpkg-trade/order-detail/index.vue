@@ -6,9 +6,9 @@ import TIcon from '@tdesign/uniapp/icon/icon.vue';
 import AppLoadError from '@/components/common/AppLoadError.vue';
 import VirtualFulfillmentSection from '@/components/business/VirtualFulfillmentSection.vue';
 import { orderApi } from '@/api/modules/order';
+import { useOrderReorder } from '@/composables/useOrderReorder';
 import { guardCurrentPageAccess } from '@/helpers/auth';
 import { ICON_COLOR } from '@/helpers/icon';
-import { useCart } from '@/hooks/useCart';
 import { useOrderCancellation } from '@/composables/useOrderCancellation';
 import { sendRequest } from '@/hooks/useRequest';
 import { useOrderDetailPage } from '@/hooks/useOrderDetailPage';
@@ -35,6 +35,7 @@ import { openPurchasedDigitalResource } from '@/helpers/digital-resource';
 import { findShippingLabel } from '@/helpers/fulfillment';
 import { getOrderReceiptTimes } from '@/helpers/order-receipt';
 import { getOrderAmountSummary } from '@/helpers/order-amounts';
+import { getPendingWebhookDeliveries } from '@/helpers/virtual-fulfillment';
 import {
   canRequestOrderRefund,
   getRefundBadgeClasses,
@@ -100,6 +101,7 @@ const fulfillmentError = computed(() => Boolean(detailData.value?.fulfillError))
 const refunds = computed(() => sortRefundsNewestFirst(detailData.value?.refundData));
 const refundError = computed(() => Boolean(detailData.value?.refundError));
 const latestRefund = computed(() => refunds.value[0]);
+const pendingWebhookDeliveries = computed(() => getPendingWebhookDeliveries(order.value?.items));
 
 onLoad((options) => {
   setOrderCode(options?.orderCode ?? '');
@@ -135,12 +137,12 @@ const statusInfo = computed(() => {
   }
 
   const virtualFulfillments = fulfillments.value.filter((item) => item.type === 'VIRTUAL');
-  if (!virtualFulfillments.length) {
+  if (!virtualFulfillments.length && !pendingWebhookDeliveries.value.length) {
     return baseStatus;
   }
 
   const completed = virtualFulfillments.filter((item) => item.status === 'COMPLETED').length;
-  if (completed === virtualFulfillments.length) {
+  if (!pendingWebhookDeliveries.value.length && completed === virtualFulfillments.length) {
     return {
       ...baseStatus,
       label: t('order.virtual.hero.completed'),
@@ -155,6 +157,7 @@ const statusInfo = computed(() => {
     };
   }
   if (
+    pendingWebhookDeliveries.value.length ||
     virtualFulfillments.some(
       (item) =>
         item.status === 'PENDING' || item.status === 'PROCESSING' || item.status === 'READY',
@@ -188,11 +191,14 @@ const virtualHeroState = computed(() => {
     return 'is-pending';
   }
   const virtual = fulfillments.value.filter((item) => item.type === 'VIRTUAL');
-  if (virtual.length && virtual.every((item) => item.status === 'COMPLETED')) {
-    return 'is-complete';
-  }
   if (virtual.some((item) => item.status === 'FAILED' || item.status === 'CANCELLED')) {
     return 'is-error';
+  }
+  if (pendingWebhookDeliveries.value.length) {
+    return 'is-progress';
+  }
+  if (virtual.length && virtual.every((item) => item.status === 'COMPLETED')) {
+    return 'is-complete';
   }
   return 'is-progress';
 });
@@ -319,43 +325,13 @@ function onCancelOrder() {
   }
 }
 
-const { addOrderItemsToCart, goToCart } = useCart();
-const buyingAgain = ref(false);
+const { busy: buyingAgain, reorder } = useOrderReorder();
 
 async function onBuyAgain() {
-  const o = order.value;
-  if (!o?.items?.length) {
-    uni.showToast({ title: t('order.emptyItemsToast'), icon: 'none' });
+  if (!order.value || buyingAgain.value) {
     return;
   }
-  const items = o.items.filter((i) => i.productVariantId != null && (i.quantity ?? 0) > 0);
-  if (!items.length) {
-    uni.showToast({ title: t('order.emptyItemsToast'), icon: 'none' });
-    return;
-  }
-  buyingAgain.value = true;
-  try {
-    const ok = await addOrderItemsToCart(
-      items.map((i) => ({
-        productVariantId: i.productVariantId!,
-        quantity: i.quantity ?? 1,
-      })),
-    );
-    if (ok) {
-      uni.showToast({ title: t('order.addedToCart'), icon: 'success', duration: 1500 });
-      goToCart();
-    } else {
-      uni.showModal({
-        title: '',
-        content: t('order.soldOutFallback'),
-        showCancel: false,
-        confirmText: t('common.confirm'),
-        confirmColor: '#ee2b2b',
-      });
-    }
-  } finally {
-    buyingAgain.value = false;
-  }
+  await reorder(order.value);
 }
 
 function onCopyOrderCode() {
@@ -529,6 +505,7 @@ async function onOpenDigitalResource(resource: CustomerDigitalResourceUcResponse
       :paid="order.paymentStatus === 'PAID'"
       :cancelled="order.status === 'CANCELLED'"
       :fulfillments="fulfillments"
+      :order-items="order.items"
       :loading="fulfillmentsLoading"
       :error="fulfillmentError"
       @retry="retryFulfillments"

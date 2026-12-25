@@ -8,8 +8,8 @@ import AppLoadError from '@/components/common/AppLoadError.vue';
 import { orderApi } from '@/api/modules/order';
 import { guardCurrentPageAccess } from '@/helpers/auth';
 import { ICON_COLOR } from '@/helpers/icon';
-import { useCart } from '@/hooks/useCart';
 import { useOrderCancellation } from '@/composables/useOrderCancellation';
+import { useOrderReorder } from '@/composables/useOrderReorder';
 import { useInitialLoading } from '@/hooks/useInitialLoading';
 import { usePagePullRefresh } from '@/hooks/usePullRefresh';
 import { sendRequest, useInfiniteQuery } from '@/hooks/useRequest';
@@ -229,38 +229,17 @@ function onViewLogistics(order: OrderResponse) {
   uni.navigateTo({ url: `/subpkg-trade/logistics/index?orderCode=${order.orderCode}` });
 }
 
-const { addOrderItemsToCart, goToCart } = useCart();
-const buyingAgain = ref(false);
+const {
+  pendingOrderCode: reorderingOrderCode,
+  busy: buyingAgain,
+  reorder: reorderOrder,
+} = useOrderReorder();
 
 async function onBuyAgain(order: OrderResponse) {
-  const items = order.items?.filter((i) => i.productVariantId != null && (i.quantity ?? 0) > 0);
-  if (!items?.length) {
-    uni.showToast({ title: t('order.emptyItemsToast'), icon: 'none' });
+  if (buyingAgain.value) {
     return;
   }
-  buyingAgain.value = true;
-  try {
-    const ok = await addOrderItemsToCart(
-      items.map((i) => ({
-        productVariantId: i.productVariantId!,
-        quantity: i.quantity ?? 1,
-      })),
-    );
-    if (ok) {
-      uni.showToast({ title: t('order.addedToCart'), icon: 'success', duration: 1500 });
-      goToCart();
-    } else {
-      uni.showModal({
-        title: '',
-        content: t('order.soldOutFallback'),
-        showCancel: false,
-        confirmText: t('common.confirm'),
-        confirmColor: '#ee2b2b',
-      });
-    }
-  } finally {
-    buyingAgain.value = false;
-  }
+  await reorderOrder(order);
 }
 
 const showCancel = canCancelOrder;
@@ -480,7 +459,13 @@ function goShopping() {
               :class="{ 'opacity-60': buyingAgain }"
               @tap.stop="!buyingAgain && onBuyAgain(order)"
             >
-              <text class="text-xs text-slate-950"> {{ $t('order.buyAgain') }} </text>
+              <text class="text-xs text-slate-950">
+                {{
+                  reorderingOrderCode === order.orderCode
+                    ? $t('order.buyingAgain')
+                    : $t('order.buyAgain')
+                }}
+              </text>
             </view>
           </view>
         </view>

@@ -5,9 +5,15 @@ import test from 'node:test';
 import {
   findShippingLabel,
   getFulfillmentStatusKey,
+  getLogisticsBadgeClasses,
+  getLogisticsDotClass,
+  getLogisticsStatusKey,
+  getShipmentForLabel,
   getShippingLabelStatusKey,
   getShippingRecords,
   getTrackingUrl,
+  getUnmatchedShipments,
+  loadShippingPageData,
   loadShippingRecords,
 } from '../src/helpers/fulfillment.ts';
 
@@ -141,6 +147,129 @@ test('requests the selected order and propagates failure for the page retry stat
     loadShippingRecords(' ', async () => {
       assert.fail('Missing order must not be requested');
     }),
+    { message: 'Order code is required' },
+  );
+});
+
+test('maps normalized logistics statuses to localized labels and tones', () => {
+  const cases = [
+    ['PENDING', 'pending', 'warning'],
+    ['PICKED_UP', 'pickedUp', 'info'],
+    ['IN_TRANSIT', 'inTransit', 'info'],
+    ['DELIVERED', 'delivered', 'success'],
+    ['EXCEPTION', 'exception', 'danger'],
+  ];
+  for (const [status, suffix, tone] of cases) {
+    assert.equal(getLogisticsStatusKey(status), `logistics.trackingStatus.${suffix}`);
+    assert.ok(getLogisticsBadgeClasses(status).bg);
+    assert.ok(getLogisticsBadgeClasses(status).text);
+    assert.ok(getLogisticsDotClass(status));
+    assert.notEqual(getLogisticsDotClass(status), getLogisticsDotClass('unknown'));
+    assert.equal(
+      getLogisticsBadgeClasses(status).bg,
+      {
+        warning: 'bg-orange-100',
+        info: 'bg-blue-100',
+        success: 'bg-emerald-100',
+        danger: 'bg-red-100',
+      }[tone],
+    );
+  }
+  assert.equal(getLogisticsStatusKey(undefined), 'logistics.unknown');
+  assert.equal(getLogisticsStatusKey('FUTURE_STATUS'), 'logistics.unknown');
+  assert.equal(getLogisticsBadgeClasses('FUTURE_STATUS').bg, 'bg-slate-100');
+});
+
+test('matches tracking shipments to fulfillment labels and leaves only unmatched shipments', () => {
+  const shipments = [
+    { labelId: 11, trackingNumber: 'A' },
+    { labelId: 22, trackingNumber: 'B' },
+    { labelId: 33, trackingNumber: 'C' },
+  ];
+  assert.strictEqual(getShipmentForLabel(shipments, { id: 11, trackingNumber: 'X' }), shipments[0]);
+  assert.strictEqual(getShipmentForLabel(shipments, { trackingNumber: 'B' }), shipments[1]);
+  assert.strictEqual(
+    getShipmentForLabel([shipments[0], shipments[2]], { id: 99, trackingNumber: 'C' }),
+    shipments[2],
+  );
+  assert.equal(getShipmentForLabel(shipments, { id: 99, trackingNumber: 'MISSING' }), undefined);
+  assert.equal(getShipmentForLabel(shipments, { id: 99, trackingNumber: ' ' }), undefined);
+
+  const records = [
+    { labels: [{ id: 11, trackingNumber: 'A' }, { trackingNumber: 'B' }] },
+    { labels: [] },
+  ];
+  assert.deepEqual(getUnmatchedShipments(records, shipments), [shipments[2]]);
+  assert.deepEqual(getUnmatchedShipments(null, null), []);
+});
+
+test('loads logistics with fulfillment fallback and preserves retry semantics', async () => {
+  const logistics = {
+    orderCode: 'ORDER-1',
+    status: 'IN_TRANSIT',
+    degraded: false,
+    shipments: [{ labelId: 11, trackingNumber: 'A', status: 'IN_TRANSIT' }],
+  };
+
+  const both = await loadShippingPageData(
+    'ORDER-1',
+    async () => [{ type: 'SHIPPING', labels: [{ id: 11, trackingNumber: 'A' }] }],
+    async () => logistics,
+  );
+  assert.equal(both.records.length, 1);
+  assert.strictEqual(both.logistics, logistics);
+  assert.equal(both.recordsError, false);
+  assert.equal(both.logisticsError, false);
+
+  const missingLogistics = await loadShippingPageData(
+    'ORDER-1',
+    async () => fulfillments,
+    async () => undefined,
+  );
+  assert.equal(missingLogistics.records.length, 2);
+  assert.equal(missingLogistics.logistics, null);
+  assert.equal(missingLogistics.logisticsError, false);
+
+  const failedLogistics = await loadShippingPageData(
+    'ORDER-1',
+    async () => fulfillments,
+    async () => {
+      throw new Error('Tracking unavailable');
+    },
+  );
+  assert.equal(failedLogistics.records.length, 2);
+  assert.equal(failedLogistics.logistics, null);
+  assert.equal(failedLogistics.logisticsError, true);
+  assert.equal(failedLogistics.recordsError, false);
+
+  const failedFulfillmentsWithTracking = await loadShippingPageData(
+    'ORDER-1',
+    async () => {
+      throw new Error('Fulfillments unavailable');
+    },
+    async () => logistics,
+  );
+  assert.deepEqual(failedFulfillmentsWithTracking.records, []);
+  assert.strictEqual(failedFulfillmentsWithTracking.logistics, logistics);
+  assert.equal(failedFulfillmentsWithTracking.recordsError, true);
+
+  const fulfillmentsError = new Error('Fulfillments unavailable');
+  await assert.rejects(
+    loadShippingPageData(
+      'ORDER-1',
+      async () => {
+        throw fulfillmentsError;
+      },
+      async () => ({ orderCode: 'ORDER-1', degraded: false, shipments: [] }),
+    ),
+    fulfillmentsError,
+  );
+  await assert.rejects(
+    loadShippingPageData(
+      ' ',
+      async () => [],
+      async () => undefined,
+    ),
     { message: 'Order code is required' },
   );
 });
