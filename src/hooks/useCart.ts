@@ -34,27 +34,6 @@ export function useCart() {
   }
 
   /**
-   * Add order items to the cart in batch (used for buy again)
-   * Return false if any item is unpublished or out of stock; return true only if all succeed
-   */
-  async function addOrderItemsToCart(
-    items: { productVariantId: number; quantity: number }[],
-  ): Promise<boolean> {
-    if (!requireAuth({ redirectUrl: getCurrentPageUrl() })) {
-      return false;
-    }
-    for (const item of items) {
-      try {
-        await sendRequest(cartApi.addCartItem(item));
-      } catch {
-        return false;
-      }
-    }
-    await fetchCart();
-    return true;
-  }
-
-  /**
    * Update quantity (sync server + local)
    */
   async function updateQuantity(id: number, quantity: number) {
@@ -82,7 +61,6 @@ export function useCart() {
     isEmpty,
     fetchCart,
     addToCart,
-    addOrderItemsToCart,
     removeItem,
     updateQuantity,
     toggleSelect: cartStore.toggleSelect,

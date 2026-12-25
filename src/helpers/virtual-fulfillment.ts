@@ -2,6 +2,7 @@ import type {
   CdkUcResponse,
   CustomerDigitalResourceUcResponse,
   FulfillmentUcResponse,
+  OrderItemResponse,
 } from '@halo-dev/api-client';
 
 export interface VirtualDelivery {
@@ -24,6 +25,43 @@ export interface DeliveredResource {
   key: string;
   title: string;
   resource: CustomerDigitalResourceUcResponse;
+}
+
+export interface PendingWebhookDelivery {
+  key: string;
+  productVariantId?: number;
+  title: string;
+  quantity: number;
+  deliveryMessage?: string;
+}
+
+export function isWebhookVirtualOrderItem(item: OrderItemResponse): boolean {
+  return (
+    !item.subscriptionMetadata && item.productVariantSnapshot?.virtualDeliveryType === 'WEBHOOK'
+  );
+}
+
+export function getPendingWebhookDeliveries(
+  items?: OrderItemResponse[] | null,
+): PendingWebhookDelivery[] {
+  const pending: PendingWebhookDelivery[] = [];
+  for (const [index, item] of (items ?? []).entries()) {
+    if (!isWebhookVirtualOrderItem(item)) {
+      continue;
+    }
+    const quantity = Math.max(0, (item.quantity ?? 0) - (item.fulfilledQuantity ?? 0));
+    if (quantity <= 0) {
+      continue;
+    }
+    pending.push({
+      key: `${item.productVariantId ?? 'item'}-${index}`,
+      productVariantId: item.productVariantId,
+      title: item.itemTitle ?? '',
+      quantity,
+      deliveryMessage: item.productVariantSnapshot?.virtualDeliveryMessage?.trim() || undefined,
+    });
+  }
+  return pending;
 }
 
 /**
