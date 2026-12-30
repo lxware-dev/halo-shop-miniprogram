@@ -1,6 +1,10 @@
 import { defineMock } from '@alova/mock';
 import { faker } from '@faker-js/faker/locale/zh_CN';
-import type { ProductResponse, ProductVariantResponse } from '@halo-dev/api-client';
+import type {
+  ProductResponse,
+  ProductTagSummary,
+  ProductVariantResponse,
+} from '@halo-dev/api-client';
 import type { ListResult } from '@/types/api';
 import type { FilterGroup } from '@/types/filter';
 import { TOP_CATEGORIES, FLAT_SUB_CATEGORIES } from '@/mock/data/categories';
@@ -13,6 +17,11 @@ import {
 // Color and size specs (used to generate SKUs)
 const COLORS = ['黑色', '白色', '红色', '蓝色', '绿色'];
 const SIZES = ['S', 'M', 'L', 'XL', 'XXL'];
+const MOCK_TAGS: ProductTagSummary[] = [
+  { id: 1, name: '新品', slug: 'new-arrival' },
+  { id: 2, name: '热卖', slug: 'best-seller' },
+  { id: 3, name: '限量', slug: 'limited' },
+];
 
 function insertSort<T>(items: T[], compare: (a: T, b: T) => number): T[] {
   const sorted: T[] = [];
@@ -117,6 +126,10 @@ function generateProduct(id: number): ProductResponse {
     maxPrice: Math.max(...prices),
     minOriginalPrice: Math.min(...originalPrices),
     maxOriginalPrice: Math.max(...originalPrices),
+    tags: [
+      MOCK_TAGS[id % MOCK_TAGS.length]!,
+      ...(id % 2 === 0 ? [MOCK_TAGS[(id + 1) % MOCK_TAGS.length]!] : []),
+    ],
     productVariants: variants,
     specDefinition: [
       {
@@ -164,6 +177,7 @@ export default defineMock({
     const categoryId = query?.categoryId ? Number(query.categoryId) : undefined;
     const minPrice = query?.minPrice ? Number(query.minPrice) : undefined;
     const maxPrice = query?.maxPrice ? Number(query.maxPrice) : undefined;
+    const tag = typeof query?.tag === 'string' && query.tag ? query.tag : undefined;
     const sortQuery = query?.sort;
     const sort = Array.isArray(sortQuery) ? sortQuery[0] : (sortQuery as string | undefined);
 
@@ -184,6 +198,9 @@ export default defineMock({
     }
     if (maxPrice != null) {
       filtered = filtered.filter((p) => (p.minPrice ?? 0) <= maxPrice);
+    }
+    if (tag) {
+      filtered = filtered.filter((p) => p.tags?.some((item) => item.slug === tag));
     }
 
     // Sorting
@@ -281,10 +298,19 @@ export default defineMock({
       // Global product list: show all top-level categories
       return [
         {
-          key: 'categoryId',
+          key: 'category',
           label: '商品分类',
           type: 'single',
-          options: TOP_CATEGORIES.map((cat) => ({ value: cat.id!, label: cat.name! })),
+          options: TOP_CATEGORIES.map((cat) => ({
+            value: String(cat.id!),
+            label: cat.name!,
+          })),
+        },
+        {
+          key: 'tag',
+          label: '商品标签',
+          type: 'multiple',
+          options: MOCK_TAGS.map((tag) => ({ value: tag.slug!, label: tag.name! })),
         },
       ];
     }
@@ -296,10 +322,16 @@ export default defineMock({
       const subItems = FLAT_SUB_CATEGORIES.filter((sub) => sub.parentId === categoryId);
       return [
         {
-          key: 'categoryId',
+          key: 'subCategory',
           label: '子分类',
           type: 'single',
-          options: subItems.map((item) => ({ value: item.id, label: item.name })),
+          options: subItems.map((item) => ({ value: String(item.id), label: item.name })),
+        },
+        {
+          key: 'tag',
+          label: '商品标签',
+          type: 'multiple',
+          options: MOCK_TAGS.map((tag) => ({ value: tag.slug!, label: tag.name! })),
         },
       ];
     }
@@ -314,10 +346,16 @@ export default defineMock({
 
     return [
       {
-        key: 'categoryId',
+        key: 'subCategory',
         label: '子分类',
         type: 'single',
-        options: siblings.map((sub) => ({ value: sub.id, label: sub.name })),
+        options: siblings.map((sub) => ({ value: String(sub.id), label: sub.name })),
+      },
+      {
+        key: 'tag',
+        label: '商品标签',
+        type: 'multiple',
+        options: MOCK_TAGS.map((tag) => ({ value: tag.slug!, label: tag.name! })),
       },
     ];
   },

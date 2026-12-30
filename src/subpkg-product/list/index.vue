@@ -18,6 +18,7 @@ import { useInitialLoading } from '@/hooks/useInitialLoading';
 import { useScrollViewPullRefresh } from '@/hooks/usePullRefresh';
 import { useInfiniteQuery, useQuery } from '@/hooks/useRequest';
 import { isExternalProduct, openExternalProduct } from '@/helpers/product';
+import { getSelectedCategoryId, getSelectedTags } from '@/helpers/product-query';
 
 const categoryId = ref<number | undefined>(undefined);
 const categoryName = ref('');
@@ -55,7 +56,6 @@ onLoad((options) => {
   if (options?.categoryId) {
     const id = Number(options.categoryId);
     categoryId.value = id;
-    filterValue.value = { categoryId: id };
   }
   if (options?.categoryName) {
     categoryName.value = decodeURIComponent(options.categoryName);
@@ -73,14 +73,6 @@ onLoad((options) => {
 
 type SortType = 'default' | 'price_asc' | 'price_desc';
 const sortType = ref<SortType>('default');
-
-function toNumberOrUndefined(value: string | number | undefined) {
-  if (value == null || value === '') {
-    return undefined;
-  }
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 function selectSort(type: SortType) {
   if (type === 'price_asc' || type === 'price_desc') {
@@ -108,6 +100,7 @@ const sortParam = computed(() => {
 
 interface ProductListParams {
   categoryId?: number;
+  tag?: string[];
   keyword?: string;
   sort?: ProductListQuery['sort'];
   minPrice?: number;
@@ -128,6 +121,7 @@ const {
       page,
       size,
       categoryId: params.categoryId,
+      tag: params.tag,
       keyword: params.keyword,
       sort: params.sort,
       minPrice: params.minPrice,
@@ -149,9 +143,10 @@ const {
 const isLastPage = computed(() => !hasMore.value);
 
 function buildProductParams(): ProductListParams {
-  const activeCategoryId = toNumberOrUndefined(filterValue.value.categoryId) ?? categoryId.value;
+  const activeCategoryId = getSelectedCategoryId(filterValue.value) ?? categoryId.value;
   return {
     categoryId: activeCategoryId,
+    tag: getSelectedTags(filterValue.value),
     keyword: searchKeyword.value || undefined,
     sort: sortParam.value,
     minPrice: filterValue.value.minPrice,
@@ -179,6 +174,14 @@ function onFilterConfirm(val: FilterValue) {
   filterValue.value = val;
   refreshProducts();
 }
+
+const hasActiveFilters = computed(
+  () =>
+    getSelectedCategoryId(filterValue.value) != null ||
+    getSelectedTags(filterValue.value).length > 0 ||
+    filterValue.value.minPrice != null ||
+    filterValue.value.maxPrice != null,
+);
 
 const { addToCart } = useCart();
 
@@ -237,14 +240,14 @@ const { refresherTriggered, onRefresherRefresh, resetRefresher } =
         </view>
         <view
           class="flex items-center justify-center w-9 h-9 rounded-full"
-          :class="Object.keys(filterValue).length > 0 ? 'bg-brand/10' : 'bg-slate-100'"
+          :class="hasActiveFilters ? 'bg-brand/10' : 'bg-slate-100'"
           @tap="showFilter = true"
         >
           <TIcon
             name="filter"
             v-bind="{
               size: '36rpx',
-              color: Object.keys(filterValue).length > 0 ? ICON_COLOR.brand : ICON_COLOR.default,
+              color: hasActiveFilters ? ICON_COLOR.brand : ICON_COLOR.default,
             }"
           />
         </view>

@@ -33,6 +33,7 @@ import { formatImageUrlWithThumbnail } from '@/helpers/image';
 import { openPurchasedDigitalResource } from '@/helpers/digital-resource';
 import { findShippingLabel } from '@/helpers/fulfillment';
 import { getOrderReceiptTimes } from '@/helpers/order-receipt';
+import { getOrderAmountSummary } from '@/helpers/order-amounts';
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -230,22 +231,9 @@ const shippingAddr = computed(() => {
 });
 
 /**
- * Item subtotal (sum of item unit price x quantity)
+ * Prefer the server amount breakdown; only legacy orders fall back to local calculation.
  */
-const subtotal = computed(() => {
-  return (order.value?.items ?? []).reduce(
-    (sum, item) => sum + (item.unitPrice ?? 0) * (item.quantity ?? 1),
-    0,
-  );
-});
-
-/**
- * Shipping fee = order total - item subtotal; clamp negative values to 0 for safety
- */
-const shippingFee = computed(() => {
-  const fee = (order.value?.totalAmount ?? 0) - subtotal.value;
-  return fee > 0 ? fee : 0;
-});
+const amountSummary = computed(() => getOrderAmountSummary(order.value));
 
 function getItemSpecText(item: OrderItemResponse): string {
   return getSpecText(item.productVariantSnapshot?.specValues);
@@ -565,25 +553,44 @@ async function onOpenDigitalResource(resource: CustomerDigitalResourceUcResponse
       <view class="flex flex-col gap-3 border-t border-t-solid border-t-slate-100 px-4 pb-4 pt-4">
         <view class="flex items-center justify-between">
           <text class="text-sm text-slate-500">{{ $t('order.productTotal') }}</text>
-          <text class="text-sm text-slate-950">{{ formatCurrency(subtotal) }}</text>
+          <text class="text-sm text-slate-950">{{
+            formatCurrency(amountSummary.subtotalAmount)
+          }}</text>
         </view>
         <view class="flex items-center justify-between">
           <text class="text-sm text-slate-500">{{ $t('order.freight') }}</text>
           <text class="text-sm text-slate-950">
             {{
-              shippingFee > 0
-                ? formatCurrency(shippingFee)
-                : virtualOnlyOrder
-                  ? $t('checkout.noShipping')
+              !orderRequiresShipping
+                ? $t('checkout.noShipping')
+                : amountSummary.shippingAmount > 0
+                  ? formatCurrency(amountSummary.shippingAmount)
                   : $t('checkout.freeShipping')
             }}
           </text>
+        </view>
+        <view v-if="amountSummary.discountAmount > 0" class="flex items-center justify-between">
+          <text class="text-sm text-slate-500">{{ $t('order.discount') }}</text>
+          <text class="text-sm text-brand"
+            >-{{ formatCurrency(amountSummary.discountAmount) }}</text
+          >
+        </view>
+        <view
+          v-if="amountSummary.couponDiscountAmount > 0"
+          class="flex items-center justify-between"
+        >
+          <text class="text-sm text-slate-500">{{ $t('order.couponDiscount') }}</text>
+          <text class="text-sm text-brand"
+            >-{{ formatCurrency(amountSummary.couponDiscountAmount) }}</text
+          >
         </view>
         <view
           class="flex items-center justify-between border-t border-t-solid border-t-slate-100 pt-3"
         >
           <text class="text-sm font-medium text-slate-950">{{ $t('order.total') }}</text>
-          <text class="text-xl text-brand font-bold">{{ formatCurrency(order.totalAmount) }}</text>
+          <text class="text-xl text-brand font-bold">
+            {{ formatCurrency(amountSummary.totalAmount) }}
+          </text>
         </view>
       </view>
     </view>

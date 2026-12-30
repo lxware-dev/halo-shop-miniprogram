@@ -16,6 +16,8 @@ export interface FilterOption {
   label: string;
 }
 
+export type FilterValueItem = string | number;
+
 /**
  * Filter group
  * key maps to a field in FilterValue, and the component reads and writes selected values via key
@@ -25,7 +27,7 @@ export interface FilterGroup {
   key: string;
   /** Group title, for example "Product Category" */
   label: string;
-  /** Filter type; the current frontend treats it as single-select by default */
+  /** Filter type: single-select by default, multiple keeps an array of selected values */
   type?: 'single' | 'multiple' | string;
   /** All options under this group */
   options: FilterOption[];
@@ -35,7 +37,7 @@ export interface FilterGroup {
  * Filter result value (key corresponds to FilterGroup.key)
  */
 export interface FilterValue {
-  [key: string]: string | number | undefined;
+  [key: string]: FilterValueItem | FilterValueItem[] | undefined;
   minPrice?: number;
   maxPrice?: number;
 }

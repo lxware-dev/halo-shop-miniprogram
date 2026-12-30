@@ -27,6 +27,8 @@ type CheckoutItemWithCartId = CheckoutItemResponse & {
 export interface MockCreatedOrder {
   orderCode: string;
   contextId?: string;
+  subtotalAmount: number;
+  shippingAmount: number;
   totalAmount: number;
   payableAmount: number;
   items: CheckoutItemResponse[];
@@ -134,11 +136,15 @@ function generateCheckoutContext(
   const shippingFee = !isShippingRequired || saleTotalAmount >= 99 ? 0 : 10;
   const totalDiscountAmount = Number((originalTotalAmount - saleTotalAmount).toFixed(2));
   const payableAmount = saleTotalAmount + shippingFee;
+  const userAddress =
+    isShippingRequired && !selectedAddressId ? generateInlineUserAddress() : undefined;
+  const shippingPending = isShippingRequired && !selectedAddressId && !userAddress;
 
   const calculateResult: CalculateResult = {
     originalTotalAmount: Number(originalTotalAmount.toFixed(2)),
     saleTotalAmount: Number(saleTotalAmount.toFixed(2)),
     shippingFeeAmount: shippingFee,
+    shippingPending,
     totalDiscountAmount,
     payableAmount: Number(payableAmount.toFixed(2)),
     itemDetails: items.map((item) => ({
@@ -151,12 +157,11 @@ function generateCheckoutContext(
       shippingFee > 0
         ? [
             {
-              shippingRateId: 1,
+              shippingProfileId: 1,
+              shippingProfileName: '标准快递',
+              shippingZoneId: 1,
+              shippingZoneName: '全国',
               shippingFee,
-              shippingRateName: '标准快递',
-              productVariantId: undefined,
-              productVariantName: undefined,
-              description: '预计 3-5 个工作日送达',
             },
           ]
         : [],
@@ -190,7 +195,7 @@ function generateCheckoutContext(
     calculateResult,
     availablePaymentMethods: paymentMethods,
     selectedAddressId,
-    userAddress: isShippingRequired && !selectedAddressId ? generateInlineUserAddress() : undefined,
+    userAddress,
     source: source ?? (contextId.startsWith('buynow_') ? 'BUY_NOW' : 'CART'),
   };
 }
@@ -271,7 +276,9 @@ export default defineMock({
     createdOrdersMap.set(orderCode, {
       orderCode,
       contextId: context.id,
-      totalAmount: context.calculateResult?.saleTotalAmount ?? 0,
+      subtotalAmount: context.calculateResult?.saleTotalAmount ?? 0,
+      shippingAmount: context.calculateResult?.shippingFeeAmount ?? 0,
+      totalAmount: context.calculateResult?.payableAmount ?? 0,
       payableAmount: context.calculateResult?.payableAmount ?? 0,
       items: context.items ?? [],
       selectedAddressId: body.selectedAddressId,
