@@ -4,19 +4,25 @@ import type {
   OrderResponse,
   OrderItemResponse,
   OrderShippingAddress,
+  OrderLogisticsResponse,
+  OrderReorderResponse,
   CustomerResponse,
   ProductVariantSnapshot,
   PaymentMethodPublicResponse,
   FulfillmentUcResponse,
   RefundCreateRequest,
   RefundUcResponse,
+  ShipmentTrackingResponse,
+  TrackingEventResponse,
 } from '@halo-dev/api-client';
 import {
   FulfillmentUcResponseStatusEnum,
   FulfillmentUcResponseTypeEnum,
+  OrderReorderSkippedItemReasonEnum,
 } from '@halo-dev/api-client';
 import type { PageResponse } from '@/types/api';
 import { createdOrdersMap } from './checkout.mock';
+import { addItemToMockCart } from './cart.mock';
 import { MOCK_VIRTUAL_VARIANT_ID } from '@/mock/data/virtual-product';
 
 function generateShippingAddress(): OrderShippingAddress {
@@ -135,6 +141,223 @@ function requiresShipping(order: OrderResponse): boolean {
     return false;
   }
   return items.some((item) => item.productVariantSnapshot?.shippingRequired !== false);
+}
+
+interface MockShippingBundle {
+  fulfillments: FulfillmentUcResponse[];
+  logistics: OrderLogisticsResponse;
+}
+
+const MOCK_CARRIERS = ['顺丰速运', '中通快递', '圆通速递', '韵达快递'] as const;
+
+function emptyMockLogistics(orderCode: string): OrderLogisticsResponse {
+  return {
+    orderCode,
+    degraded: false,
+    shipments: [],
+  };
+}
+
+function buildMockTrackingEvents(
+  status: NonNullable<ShipmentTrackingResponse['status']>,
+  baseTime: string,
+): TrackingEventResponse[] {
+  const base = Date.parse(baseTime);
+  const at = (hoursAgo: number) =>
+    new Date((Number.isFinite(base) ? base : Date.now()) - hoursAgo * 3600_000).toISOString();
+  if (status === 'DELIVERED') {
+    return [
+      {
+        status: 'DELIVERED',
+        description: '快件已签收，感谢使用',
+        location: '收件人所在网点',
+        occurredAt: at(0),
+      },
+      {
+        status: 'IN_TRANSIT',
+        description: '快件正在派送中',
+        location: '派件网点',
+        occurredAt: at(3),
+      },
+      {
+        status: 'PICKED_UP',
+        description: '快递员已揽收',
+        location: '寄件人所在网点',
+        occurredAt: at(24),
+      },
+    ];
+  }
+  if (status === 'EXCEPTION') {
+    return [
+      {
+        status: 'EXCEPTION',
+        description: '物流状态异常，承运商正在核实',
+        location: '区域转运中心',
+        occurredAt: at(0),
+      },
+      {
+        status: 'IN_TRANSIT',
+        description: '快件已离开转运中心',
+        location: '华南转运中心',
+        occurredAt: at(6),
+      },
+      {
+        status: 'PICKED_UP',
+        description: '快递员已揽收',
+        location: '寄件人所在网点',
+        occurredAt: at(24),
+      },
+    ];
+  }
+  return [
+    {
+      status: 'IN_TRANSIT',
+      description: '快件运输中，请耐心等待',
+      location: '区域转运中心',
+      occurredAt: at(0),
+    },
+    {
+      status: 'PICKED_UP',
+      description: '快递员已揽收',
+      location: '寄件人所在网点',
+      occurredAt: at(12),
+    },
+  ];
+}
+
+function buildShipmentBundle(
+  order: OrderResponse,
+  labels: Array<{
+    id: number;
+    carrier: string;
+    trackingNumber: string;
+    status: NonNullable<ShipmentTrackingResponse['status']>;
+    degraded?: boolean;
+  }>,
+  items: FulfillmentUcResponse['items'] = (order.items ?? []).map((orderItem) => ({
+    orderItem,
+    quantity: orderItem.quantity,
+  })),
+): MockShippingBundle {
+  const baseTime = order.updatedAt ?? order.paidAt ?? order.createdAt ?? new Date().toISOString();
+  const shipments: ShipmentTrackingResponse[] = labels.map((label) => {
+    const events = buildMockTrackingEvents(label.status, baseTime);
+    const deliveredAt = label.status === 'DELIVERED' ? events[0]?.occurredAt : undefined;
+    return {
+      labelId: label.id,
+      carrier: label.carrier,
+      trackingNumber: label.trackingNumber,
+      trackingUrl: `https://example.com/track/${encodeURIComponent(label.trackingNumber)}`,
+      status: label.status,
+      labelStatus: label.status === 'DELIVERED' ? 'DELIVERED' : 'SHIPPED',
+      deliveredAt,
+      eventAt: events[0]?.occurredAt,
+      syncedAt: events[0]?.occurredAt,
+      degraded: label.degraded ?? false,
+      events,
+    };
+  });
+  const aggregateStatus = shipments.some((shipment) => shipment.status === 'EXCEPTION')
+    ? 'EXCEPTION'
+    : shipments.every((shipment) => shipment.status === 'DELIVERED')
+      ? 'DELIVERED'
+      : shipments.some((shipment) => shipment.status === 'IN_TRANSIT')
+        ? 'IN_TRANSIT'
+        : shipments.some((shipment) => shipment.status === 'PICKED_UP')
+          ? 'PICKED_UP'
+          : shipments.length
+            ? 'PENDING'
+            : undefined;
+  const updatedAt = shipments
+    .map((shipment) => shipment.eventAt)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+
+  return {
+    fulfillments: [
+      {
+        type: FulfillmentUcResponseTypeEnum.Shipping,
+        status:
+          aggregateStatus === 'DELIVERED'
+            ? FulfillmentUcResponseStatusEnum.Completed
+            : FulfillmentUcResponseStatusEnum.Shipped,
+        completedAt: aggregateStatus === 'DELIVERED' ? updatedAt : undefined,
+        items,
+        labels: labels.map((label) => {
+          const events = buildMockTrackingEvents(label.status, baseTime);
+          return {
+            id: label.id,
+            carrier: label.carrier,
+            trackingNumber: label.trackingNumber,
+            trackingUrl: `https://example.com/track/${encodeURIComponent(label.trackingNumber)}`,
+            status: label.status === 'DELIVERED' ? 'DELIVERED' : 'SHIPPED',
+            trackingStatus: label.status,
+            shippedAt: order.paidAt ?? order.createdAt ?? baseTime,
+            deliveredAt: label.status === 'DELIVERED' ? events[0]?.occurredAt : undefined,
+            trackingEventAt: events[0]?.occurredAt,
+          };
+        }),
+      },
+    ],
+    logistics: {
+      orderCode: order.orderCode,
+      status: aggregateStatus,
+      updatedAt,
+      degraded: shipments.some((shipment) => shipment.degraded),
+      shipments,
+    },
+  };
+}
+
+function buildMockShippingBundle(order: OrderResponse): MockShippingBundle {
+  const orderCode = order.orderCode ?? '';
+  if (orderCode === 'MOCK-SPLIT-SHIPPING') {
+    return buildShipmentBundle(order, [
+      {
+        id: 3001,
+        carrier: '顺丰速运',
+        trackingNumber: 'SF1234567890',
+        status: 'IN_TRANSIT',
+      },
+      {
+        id: 3002,
+        carrier: '中通快递',
+        trackingNumber: 'ZT1234567890',
+        status: 'DELIVERED',
+      },
+    ]);
+  }
+  if (orderCode === 'MOCK-LOGISTICS-DEGRADED') {
+    return buildShipmentBundle(order, [
+      {
+        id: 3003,
+        carrier: '中通快递',
+        trackingNumber: 'ZT9876543210',
+        status: 'EXCEPTION',
+        degraded: true,
+      },
+    ]);
+  }
+  if (
+    order.paymentStatus !== 'PAID' ||
+    order.fulfillmentStatus === 'PENDING' ||
+    !requiresShipping(order)
+  ) {
+    return { fulfillments: [], logistics: emptyMockLogistics(orderCode) };
+  }
+
+  const checksum = [...orderCode].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  const status: NonNullable<ShipmentTrackingResponse['status']> =
+    order.fulfillmentStatus === 'FULFILLED' ? 'DELIVERED' : 'IN_TRANSIT';
+  return buildShipmentBundle(order, [
+    {
+      id: 2000 + checksum,
+      carrier: MOCK_CARRIERS[checksum % MOCK_CARRIERS.length],
+      trackingNumber: `MOCK-${orderCode}`,
+      status,
+    },
+  ]);
 }
 
 /**
@@ -338,6 +561,115 @@ const VIRTUAL_ORDERS: OrderResponse[] = [
   },
 ];
 
+const WEBHOOK_ITEM: OrderItemResponse = {
+  productId: 903,
+  productVariantId: 9031,
+  itemTitle: '外部发卡数字商品',
+  itemImageUrl: faker.image.urlPicsumPhotos({ width: 200, height: 200 }),
+  unitPrice: 59,
+  quantity: 2,
+  fulfilledQuantity: 0,
+  refundedQuantity: 0,
+  productVariantSnapshot: {
+    productVariantId: 9031,
+    shippingRequired: false,
+    virtualDeliveryType: 'WEBHOOK',
+    virtualDeliveryMessage: '支付成功后 10 分钟内将通过邮件发送交付说明，请留意查收。',
+    virtualNotifyCustomer: true,
+    specValues: [],
+  },
+};
+
+const ADAPTATION_ORDERS: OrderResponse[] = [
+  {
+    orderCode: 'MOCK-WEBHOOK-PENDING',
+    status: 'OPEN',
+    paymentStatus: 'PAID',
+    fulfillmentStatus: 'PENDING',
+    refundStatus: 'NONE',
+    subtotalAmount: 118,
+    shippingAmount: 0,
+    discountAmount: 0,
+    couponDiscountAmount: 0,
+    totalAmount: 118,
+    items: [WEBHOOK_ITEM],
+    createdAt: new Date().toISOString(),
+    paidAt: new Date().toISOString(),
+  },
+  {
+    orderCode: 'MOCK-LOGISTICS-DEGRADED',
+    status: 'OPEN',
+    paymentStatus: 'PAID',
+    fulfillmentStatus: 'FULFILLED',
+    refundStatus: 'NONE',
+    subtotalAmount: 120,
+    shippingAmount: 0,
+    discountAmount: 0,
+    couponDiscountAmount: 0,
+    totalAmount: 120,
+    items: [{ ...SHIPPING_ITEM, quantity: 1, fulfilledQuantity: 1 }],
+    shippingAddress: generateShippingAddress(),
+    createdAt: new Date().toISOString(),
+    paidAt: new Date().toISOString(),
+  },
+  {
+    orderCode: 'MOCK-REORDER-PARTIAL',
+    status: 'ARCHIVED',
+    paymentStatus: 'PAID',
+    fulfillmentStatus: 'FULFILLED',
+    refundStatus: 'NONE',
+    subtotalAmount: 358,
+    shippingAmount: 0,
+    discountAmount: 0,
+    couponDiscountAmount: 0,
+    totalAmount: 358,
+    items: [
+      {
+        ...REFUNDABLE_ITEM,
+        productId: 904,
+        productVariantId: 9041,
+        itemTitle: '可再次购买商品',
+        unitPrice: 99,
+        quantity: 1,
+        fulfilledQuantity: 1,
+        productVariantSnapshot: {
+          productVariantId: 9041,
+          shippingRequired: true,
+        },
+      },
+      {
+        ...REFUNDABLE_ITEM,
+        productId: 905,
+        productVariantId: 777,
+        itemTitle: '库存不足商品',
+        unitPrice: 159,
+        quantity: 1,
+        fulfilledQuantity: 1,
+        productVariantSnapshot: {
+          productVariantId: 777,
+          shippingRequired: true,
+        },
+      },
+      {
+        ...REFUNDABLE_ITEM,
+        productId: 906,
+        productVariantId: 888,
+        itemTitle: '已下架商品',
+        unitPrice: 100,
+        quantity: 1,
+        fulfilledQuantity: 1,
+        productVariantSnapshot: {
+          productVariantId: 888,
+          shippingRequired: true,
+        },
+      },
+    ],
+    shippingAddress: generateShippingAddress(),
+    createdAt: new Date(Date.now() - 10 * 24 * 3600_000).toISOString(),
+    paidAt: new Date(Date.now() - 10 * 24 * 3600_000).toISOString(),
+  },
+];
+
 function getAllOrders(): OrderResponse[] {
   const newOrders: OrderResponse[] = Array.from(createdOrdersMap.values(), (mock) => {
     const customer: CustomerResponse = {
@@ -396,6 +728,7 @@ function getAllOrders(): OrderResponse[] {
   return [
     ...newOrders.reverse(),
     ...VIRTUAL_ORDERS,
+    ...ADAPTATION_ORDERS,
     ...REFUND_ORDERS,
     ...CANCELLATION_ORDERS,
     ...HISTORICAL_ORDERS,
@@ -593,22 +926,6 @@ export default defineMock({
         },
       ] satisfies FulfillmentUcResponse[];
     }
-    if (params.orderCode === 'MOCK-SPLIT-SHIPPING') {
-      return [
-        {
-          type: FulfillmentUcResponseTypeEnum.Shipping,
-          status: FulfillmentUcResponseStatusEnum.Shipped,
-          items: [{ orderItem: SHIPPING_ITEM, quantity: 1 }],
-          labels: [{ carrier: '顺丰速运', trackingNumber: 'SF1234567890' }],
-        },
-        {
-          type: FulfillmentUcResponseTypeEnum.Shipping,
-          status: FulfillmentUcResponseStatusEnum.Shipped,
-          items: [{ orderItem: SHIPPING_ITEM, quantity: 1 }],
-          labels: [{ carrier: '中通快递', trackingNumber: 'ZT1234567890' }],
-        },
-      ] satisfies FulfillmentUcResponse[];
-    }
     if (params.orderCode === 'MOCK-VIRTUAL-COMPLETE') {
       const repeatedCard = {
         code: 'HALO-DIGITAL-001',
@@ -674,35 +991,97 @@ export default defineMock({
         },
       ] satisfies FulfillmentUcResponse[];
     }
-    const all = getAllOrders();
-    const order = all.find((o) => o.orderCode === params.orderCode);
-    // Non-physical or unpaid orders have no fulfillment info
-    if (
-      !order ||
-      order.paymentStatus !== 'PAID' ||
-      order.fulfillmentStatus === 'PENDING' ||
-      !requiresShipping(order)
-    ) {
+    const order = getAllOrders().find((item) => item.orderCode === params.orderCode);
+    if (!order) {
       return [];
     }
-    return [
-      {
-        status: FulfillmentUcResponseStatusEnum.Shipped,
-        type: FulfillmentUcResponseTypeEnum.Shipping,
-        items: (order.items ?? []).map((orderItem) => ({
-          orderItem,
-          quantity: orderItem.quantity,
-        })),
-        labels: [
-          {
-            trackingNumber: `MOCK-${params.orderCode}`,
-            status: 'SHIPPED',
-            shippedAt: order.updatedAt,
-            carrier: faker.helpers.arrayElement(['顺丰速运', '中通快递', '圆通速递', '韵达快递']),
-          },
-        ],
-      } satisfies FulfillmentUcResponse,
-    ];
+    return buildMockShippingBundle(order).fulfillments;
+  },
+
+  /**
+   * Order shipment tracking
+   * GET /apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/logistics
+   */
+  '[GET]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/logistics': ({ params }) => {
+    const order = getAllOrders().find((item) => item.orderCode === params.orderCode);
+    if (!order) {
+      throw Object.assign(new Error('订单不存在'), { status: 404, title: 'Not Found' });
+    }
+    return buildMockShippingBundle(order).logistics;
+  },
+
+  /**
+   * Add purchasable order items back to the cart
+   * POST /apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/reorder
+   */
+  '[POST]/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/{orderCode}/reorder': ({ params }) => {
+    const order = getAllOrders().find((item) => item.orderCode === params.orderCode);
+    if (!order) {
+      throw Object.assign(new Error('订单不存在'), { status: 404, title: 'Not Found' });
+    }
+
+    const added: NonNullable<OrderReorderResponse['added']> = [];
+    const skipped: NonNullable<OrderReorderResponse['skipped']> = [];
+    for (const item of order.items ?? []) {
+      const variantId = item.productVariantId;
+      const quantity = item.quantity ?? 0;
+      if (variantId == null || quantity <= 0) {
+        skipped.push({
+          productVariantId: variantId,
+          reason: OrderReorderSkippedItemReasonEnum.QuantityLimit,
+        });
+        continue;
+      }
+      if (item.subscriptionMetadata) {
+        skipped.push({
+          productVariantId: variantId,
+          reason: OrderReorderSkippedItemReasonEnum.SubscriptionNotSupported,
+        });
+        continue;
+      }
+      if (variantId === 888) {
+        skipped.push({
+          productVariantId: variantId,
+          reason: OrderReorderSkippedItemReasonEnum.ProductUnavailable,
+        });
+        continue;
+      }
+      if (variantId === 999) {
+        skipped.push({
+          productVariantId: variantId,
+          reason: OrderReorderSkippedItemReasonEnum.ExternalProduct,
+        });
+        continue;
+      }
+      if (variantId === 666) {
+        skipped.push({
+          productVariantId: variantId,
+          reason: OrderReorderSkippedItemReasonEnum.PricingNotFixed,
+        });
+        continue;
+      }
+      if (variantId === 777 || variantId % 7 === 0) {
+        skipped.push({
+          productVariantId: variantId,
+          reason: OrderReorderSkippedItemReasonEnum.InsufficientStock,
+        });
+        continue;
+      }
+      try {
+        addItemToMockCart(variantId, quantity);
+        added.push({ productVariantId: variantId, quantity });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '';
+        skipped.push({
+          productVariantId: variantId,
+          reason: message.toLowerCase().includes('limit')
+            ? OrderReorderSkippedItemReasonEnum.QuantityLimit
+            : OrderReorderSkippedItemReasonEnum.InsufficientStock,
+        });
+      }
+    }
+
+    return { added, skipped } satisfies OrderReorderResponse;
   },
 
   /**

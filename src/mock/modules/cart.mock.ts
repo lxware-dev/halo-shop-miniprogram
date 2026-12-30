@@ -96,6 +96,35 @@ export function getMockCartItemById(id?: number) {
   return mockCart.find((item) => item.id === id);
 }
 
+export function addItemToMockCart(productVariantId: number, quantity: number): CartItemResponse {
+  // Mock some products as sold out (used for buy-again flow testing)
+  if (productVariantId % 7 === 0) {
+    throw Object.assign(new Error('商品已售罄'), { status: 422, title: 'Unprocessable' });
+  }
+  const definition = findMockProductVariant(productVariantId);
+  const existing = mockCart.find((item) => item.productVariantId === productVariantId);
+  const mergedQuantity = (existing?.quantity ?? 0) + quantity;
+  validateCartQuantity(mergedQuantity, definition?.variant.maxPerOrder ?? existing?.maxPerOrder);
+  if (existing) {
+    existing.quantity = mergedQuantity;
+    return existing;
+  }
+  const newItem = generateCartItem(mockCart.length + 1);
+  newItem.productVariantId = productVariantId;
+  newItem.quantity = quantity;
+  if (productVariantId === MOCK_VIRTUAL_VARIANT_ID) {
+    newItem.product = mockVirtualProduct;
+    newItem.productVariant = mockVirtualVariant;
+  } else if (definition) {
+    newItem.product = definition.product;
+    newItem.productVariant = definition.variant;
+    newItem.maxPerOrder = definition.variant.maxPerOrder;
+    newItem.maxPerUser = definition.variant.maxPerUser;
+  }
+  mockCart.push(newItem);
+  return newItem;
+}
+
 export default defineMock({
   /**
    * Fetch cart list
@@ -111,32 +140,7 @@ export default defineMock({
    */
   '[POST]/apis/uc.api.ecommerce.halo.run/v1alpha1/cart-items': ({ data }) => {
     const { productVariantId, quantity } = data as { productVariantId: number; quantity: number };
-    // Mock some products as sold out (used for buy-again flow testing)
-    if (productVariantId % 7 === 0) {
-      throw Object.assign(new Error('商品已售罄'), { status: 422, title: 'Unprocessable' });
-    }
-    const definition = findMockProductVariant(productVariantId);
-    const existing = mockCart.find((item) => item.productVariantId === productVariantId);
-    const mergedQuantity = (existing?.quantity ?? 0) + quantity;
-    validateCartQuantity(mergedQuantity, definition?.variant.maxPerOrder ?? existing?.maxPerOrder);
-    if (existing) {
-      existing.quantity = mergedQuantity;
-      return existing;
-    }
-    const newItem = generateCartItem(mockCart.length + 1);
-    newItem.productVariantId = productVariantId;
-    newItem.quantity = quantity;
-    if (productVariantId === MOCK_VIRTUAL_VARIANT_ID) {
-      newItem.product = mockVirtualProduct;
-      newItem.productVariant = mockVirtualVariant;
-    } else if (definition) {
-      newItem.product = definition.product;
-      newItem.productVariant = definition.variant;
-      newItem.maxPerOrder = definition.variant.maxPerOrder;
-      newItem.maxPerUser = definition.variant.maxPerUser;
-    }
-    mockCart.push(newItem);
-    return newItem;
+    return addItemToMockCart(productVariantId, quantity);
   },
 
   /**

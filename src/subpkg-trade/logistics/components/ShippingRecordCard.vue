@@ -2,9 +2,21 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
-import type { FulfillmentLabelResponse, FulfillmentUcResponse } from '@halo-dev/api-client';
+import type {
+  FulfillmentLabelResponse,
+  FulfillmentUcResponse,
+  ShipmentTrackingResponse,
+  TrackingEventResponse,
+} from '@halo-dev/api-client';
 import type { ShippingRecord } from '@/helpers/fulfillment';
-import { getShippingLabelStatusKey, getTrackingUrl } from '@/helpers/fulfillment';
+import {
+  getLogisticsBadgeClasses,
+  getLogisticsDotClass,
+  getLogisticsStatusKey,
+  getShipmentForLabel,
+  getShippingLabelStatusKey,
+  getTrackingUrl,
+} from '@/helpers/fulfillment';
 import { getSpecText } from '@/helpers/order';
 import { formatImageUrlWithThumbnail } from '@/helpers/image';
 import { ICON_COLOR } from '@/helpers/icon';
@@ -13,10 +25,11 @@ import { formatDate } from '@/utils/format';
 const props = defineProps<{
   record: ShippingRecord;
   number: number;
+  shipments?: ShipmentTrackingResponse[];
 }>();
 const emit = defineEmits<{
   copyTrackingNumber: [trackingNumber: string];
-  openTrackingUrl: [label: FulfillmentLabelResponse];
+  openTrackingUrl: [url: string];
 }>();
 const { t } = useI18n();
 
@@ -53,6 +66,33 @@ function getLabelStatusTextClass(status?: FulfillmentLabelResponse['status']): s
     return 'text-slate-500';
   }
   return LABEL_STATUS_TEXT_CLASSES[status];
+}
+
+const labelViews = computed(() =>
+  props.record.labels.map((label, index) => {
+    const shipment = getShipmentForLabel(props.shipments, label);
+    const trackingStatus = shipment?.status ?? label.trackingStatus;
+    return {
+      label,
+      key: `${label.id ?? label.trackingNumber ?? ''}-${index}`,
+      carrier: shipment?.carrier?.trim() || label.carrier?.trim() || '',
+      trackingNumber: shipment?.trackingNumber?.trim() || label.trackingNumber?.trim() || '',
+      statusKey: trackingStatus
+        ? getLogisticsStatusKey(trackingStatus)
+        : getShippingLabelStatusKey(label.status),
+      statusTextClass: trackingStatus
+        ? getLogisticsBadgeClasses(trackingStatus).text
+        : getLabelStatusTextClass(label.status),
+      eventAt: shipment?.eventAt ?? label.trackingEventAt,
+      deliveredAt: shipment?.deliveredAt ?? label.deliveredAt,
+      trackingUrl: getTrackingUrl(shipment?.trackingUrl?.trim() ? shipment : label),
+      events: shipment?.events ?? [],
+    };
+  }),
+);
+
+function getEventKey(event: TrackingEventResponse, index: number) {
+  return `${event.occurredAt ?? ''}-${event.status ?? ''}-${index}`;
 }
 </script>
 
@@ -113,15 +153,15 @@ function getLabelStatusTextClass(status?: FulfillmentLabelResponse['status']): s
       </text>
       <view v-else class="flex flex-col gap-3.5">
         <view
-          v-for="(label, index) in record.labels"
-          :key="`${label.trackingNumber ?? ''}-${index}`"
+          v-for="(entry, index) in labelViews"
+          :key="entry.key"
           class="flex flex-col gap-2"
           :class="index > 0 ? 'pt-3.5 border-0 border-t border-dashed border-slate-100' : ''"
         >
           <view class="flex items-start justify-between gap-3">
             <text class="text-xs text-slate-500 shrink-0">{{ t('logistics.carrierLabel') }}</text>
             <text class="text-xs font-medium text-slate-950 text-right break-all">
-              {{ label.carrier || t('logistics.unknownCarrier') }}
+              {{ entry.carrier || t('logistics.unknownCarrier') }}
             </text>
           </view>
 
@@ -131,12 +171,12 @@ function getLabelStatusTextClass(status?: FulfillmentLabelResponse['status']): s
             </text>
             <view class="flex items-center justify-end gap-2 min-w-0 flex-1">
               <text class="font-mono text-xs text-slate-800 text-right break-all">
-                {{ label.trackingNumber || t('logistics.noTrackingNumber') }}
+                {{ entry.trackingNumber || t('logistics.noTrackingNumber') }}
               </text>
               <view
-                v-if="label.trackingNumber"
+                v-if="entry.trackingNumber"
                 class="shrink-0 pl-1"
-                @tap="emit('copyTrackingNumber', label.trackingNumber)"
+                @tap="emit('copyTrackingNumber', entry.trackingNumber)"
               >
                 <text class="text-xs font-medium text-brand">{{ t('common.copy') }}</text>
               </view>
@@ -145,37 +185,86 @@ function getLabelStatusTextClass(status?: FulfillmentLabelResponse['status']): s
 
           <view class="flex items-center justify-between gap-3">
             <text class="text-xs text-slate-500 shrink-0">
-              {{ t('logistics.labelStatusLabel') }}
+              {{ t('logistics.trackingStatusLabel') }}
             </text>
-            <text class="text-xs font-medium" :class="getLabelStatusTextClass(label.status)">
-              {{ t(getShippingLabelStatusKey(label.status)) }}
+            <text class="text-xs font-medium" :class="entry.statusTextClass">
+              {{ t(entry.statusKey) }}
             </text>
           </view>
 
-          <view v-if="label.shippedAt" class="flex items-center justify-between gap-3">
+          <view v-if="entry.label.shippedAt" class="flex items-center justify-between gap-3">
             <text class="text-xs text-slate-500 shrink-0">{{ t('logistics.shippedAt') }}</text>
-            <text class="text-xs text-slate-600">{{ formatDate(label.shippedAt) }}</text>
+            <text class="text-xs text-slate-600">{{ formatDate(entry.label.shippedAt) }}</text>
           </view>
 
-          <view v-if="label.deliveredAt" class="flex items-center justify-between gap-3">
+          <view v-if="entry.eventAt" class="flex items-center justify-between gap-3">
+            <text class="text-xs text-slate-500 shrink-0">{{ t('logistics.eventAt') }}</text>
+            <text class="text-xs text-slate-600">{{ formatDate(entry.eventAt) }}</text>
+          </view>
+
+          <view v-if="entry.deliveredAt" class="flex items-center justify-between gap-3">
             <text class="text-xs text-slate-500 shrink-0">{{ t('logistics.deliveredAt') }}</text>
-            <text class="text-xs text-slate-600">{{ formatDate(label.deliveredAt) }}</text>
+            <text class="text-xs text-slate-600">{{ formatDate(entry.deliveredAt) }}</text>
           </view>
 
-          <view v-if="label.canceledAt" class="flex items-center justify-between gap-3">
+          <view v-if="entry.label.canceledAt" class="flex items-center justify-between gap-3">
             <text class="text-xs text-slate-500 shrink-0">{{ t('logistics.canceledAt') }}</text>
-            <text class="text-xs text-slate-600">{{ formatDate(label.canceledAt) }}</text>
+            <text class="text-xs text-slate-600">{{ formatDate(entry.label.canceledAt) }}</text>
           </view>
 
           <view
-            v-if="getTrackingUrl(label)"
+            v-if="entry.trackingUrl"
             class="flex items-center justify-end gap-0.5 pt-2 mt-1 border-0 border-t border-solid border-slate-100"
-            @tap="emit('openTrackingUrl', label)"
+            @tap="emit('openTrackingUrl', entry.trackingUrl)"
           >
             <text class="text-xs font-medium text-brand">
               {{ t('logistics.openTrackingUrl') }}
             </text>
             <TIcon name="chevron-right" v-bind="{ size: '28rpx', color: ICON_COLOR.brand }" />
+          </view>
+
+          <view
+            v-if="entry.events.length"
+            class="pt-3 mt-1 border-0 border-t border-dashed border-slate-100"
+          >
+            <text class="block text-xs font-medium text-slate-500">
+              {{ t('logistics.trackingEventsTitle') }}
+            </text>
+            <view class="mt-2.5 flex flex-col">
+              <view
+                v-for="(event, eventIndex) in entry.events"
+                :key="getEventKey(event, eventIndex)"
+                class="relative flex gap-3 pb-3 last:pb-0"
+              >
+                <view
+                  v-if="eventIndex < entry.events.length - 1"
+                  class="absolute bottom-0 left-[7rpx] top-[22rpx] w-[1rpx] bg-slate-200"
+                />
+                <view
+                  class="relative z-1 mt-1.5 h-2 w-2 shrink-0 rounded-full"
+                  :class="getLogisticsDotClass(event.status)"
+                />
+                <view class="min-w-0 flex-1">
+                  <view class="flex items-center justify-between gap-2">
+                    <text class="text-xs font-medium text-slate-800">
+                      {{ t(getLogisticsStatusKey(event.status)) }}
+                    </text>
+                    <text v-if="event.occurredAt" class="text-[22rpx] text-slate-400">
+                      {{ formatDate(event.occurredAt) }}
+                    </text>
+                  </view>
+                  <text
+                    v-if="event.description"
+                    class="mt-0.5 block text-xs leading-relaxed text-slate-700"
+                  >
+                    {{ event.description }}
+                  </text>
+                  <text v-if="event.location" class="mt-0.5 block text-[22rpx] text-slate-400">
+                    {{ event.location }}
+                  </text>
+                </view>
+              </view>
+            </view>
           </view>
         </view>
       </view>

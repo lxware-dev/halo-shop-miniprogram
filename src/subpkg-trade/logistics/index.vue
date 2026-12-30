@@ -1,24 +1,40 @@
 <script setup lang="ts">
-import { shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import { useI18n } from 'vue-i18n';
 import TIcon from '@tdesign/uniapp/icon/icon.vue';
-import type { FulfillmentLabelResponse } from '@halo-dev/api-client';
 import AppContactButton from '@/components/common/AppContactButton.vue';
 import AppLoadError from '@/components/common/AppLoadError.vue';
 import { useAppConfig } from '@/config';
 import { guardCurrentPageAccess } from '@/helpers/auth';
-import { getTrackingUrl } from '@/helpers/fulfillment';
+import {
+  getLogisticsBadgeClasses,
+  getLogisticsStatusKey,
+  getUnmatchedShipments,
+} from '@/helpers/fulfillment';
 import { ICON_COLOR } from '@/helpers/icon';
 import { openLinkTarget } from '@/helpers/link';
 import { usePagePullRefresh } from '@/hooks/usePullRefresh';
 import { useShippingRecords } from '@/hooks/useShippingRecords';
+import { formatDate } from '@/utils/format';
+import ShipmentTrackingCard from './components/ShipmentTrackingCard.vue';
 import ShippingRecordCard from './components/ShippingRecordCard.vue';
 
 const { contactServiceEnabled } = useAppConfig().business;
 const { t } = useI18n();
 const orderCode = shallowRef('');
-const { data: records, loading, error, run } = useShippingRecords();
+const { data: pageData, loading, error, run } = useShippingRecords();
+
+const records = computed(() => pageData.value?.records ?? []);
+const logistics = computed(() => pageData.value?.logistics ?? null);
+const shipments = computed(() => logistics.value?.shipments ?? []);
+const unmatchedShipments = computed(() => getUnmatchedShipments(records.value, shipments.value));
+const hasContent = computed(() => records.value.length > 0 || shipments.value.length > 0);
+const aggregateStatusKey = computed(() => getLogisticsStatusKey(logistics.value?.status));
+const aggregateBadgeClasses = computed(() => getLogisticsBadgeClasses(logistics.value?.status));
+const hasPartialError = computed(() =>
+  Boolean(pageData.value?.recordsError || pageData.value?.logisticsError),
+);
 
 async function loadRecords() {
   if (!guardCurrentPageAccess() || !orderCode.value || loading.value) {
@@ -61,8 +77,8 @@ function copyTrackingNumber(trackingNumber: string) {
   copyText(trackingNumber);
 }
 
-function openTrackingUrl(label: FulfillmentLabelResponse) {
-  openLinkTarget(getTrackingUrl(label), { copyMessage: t('logistics.trackingUrlCopied') });
+function openTrackingUrl(url: string) {
+  openLinkTarget(url, { copyMessage: t('logistics.trackingUrlCopied') });
 }
 </script>
 
@@ -103,18 +119,68 @@ function openTrackingUrl(label: FulfillmentLabelResponse) {
           <text class="text-xs text-slate-600">{{ t('common.copy') }}</text>
         </view>
       </view>
+
+      <view
+        v-if="logistics && (logistics.status || logistics.updatedAt)"
+        class="mt-3 pt-3 border-0 border-t border-solid border-slate-100"
+      >
+        <view class="flex items-center justify-between gap-3">
+          <text class="text-xs text-slate-500">{{ t('logistics.overallStatusLabel') }}</text>
+          <view
+            v-if="logistics.status"
+            class="shrink-0 rounded-full px-2.5 py-0.5"
+            :class="aggregateBadgeClasses.bg"
+          >
+            <text class="text-xs font-medium" :class="aggregateBadgeClasses.text">
+              {{ t(aggregateStatusKey) }}
+            </text>
+          </view>
+        </view>
+        <view v-if="logistics.updatedAt" class="mt-2 flex items-center justify-between gap-3">
+          <text class="text-xs text-slate-500">{{ t('logistics.updatedAt') }}</text>
+          <text class="text-xs text-slate-600">{{ formatDate(logistics.updatedAt) }}</text>
+        </view>
+      </view>
+
+      <view v-if="logistics?.degraded" class="mt-3 rounded-1.5 bg-amber-50 p-3">
+        <text class="block text-xs font-medium text-amber-800">
+          {{ t('logistics.degradedTitle') }}
+        </text>
+        <text class="mt-1 block text-[22rpx] leading-relaxed text-amber-700">
+          {{ t('logistics.degradedDescription') }}
+        </text>
+      </view>
+
+      <view
+        v-if="pageData && hasPartialError"
+        class="mt-3 flex items-center justify-between gap-2 rounded-1.5 bg-slate-50 px-3 py-2"
+      >
+        <text class="text-[22rpx] text-slate-500">{{ t('logistics.partialLoadFailed') }}</text>
+        <text class="shrink-0 text-xs font-medium text-brand" @tap="loadRecords">
+          {{ t('common.retry') }}
+        </text>
+      </view>
     </view>
 
-    <view v-if="loading && !records" class="flex justify-center py-20">
+    <view v-if="loading && !pageData" class="flex justify-center py-20">
       <text class="text-sm text-slate-400">{{ t('common.loading') }}</text>
     </view>
     <AppLoadError v-else-if="error" @retry="loadRecords" />
-    <view v-else-if="records?.length" class="flex flex-col gap-3">
+    <view v-else-if="hasContent" class="flex flex-col gap-3">
       <ShippingRecordCard
         v-for="(record, index) in records"
         :key="record.key"
         :record="record"
         :number="index + 1"
+        :shipments="shipments"
+        @copy-tracking-number="copyTrackingNumber"
+        @open-tracking-url="openTrackingUrl"
+      />
+      <ShipmentTrackingCard
+        v-for="(shipment, index) in unmatchedShipments"
+        :key="`shipment-${shipment.labelId ?? shipment.trackingNumber ?? index}`"
+        :shipment="shipment"
+        :number="records.length + index + 1"
         @copy-tracking-number="copyTrackingNumber"
         @open-tracking-url="openTrackingUrl"
       />

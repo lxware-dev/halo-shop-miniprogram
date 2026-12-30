@@ -3,14 +3,19 @@ import { computed, ref } from 'vue';
 import type {
   CustomerDigitalResourceUcResponse,
   FulfillmentUcResponse,
+  OrderItemResponse,
 } from '@halo-dev/api-client';
-import { collectVirtualFulfillment } from '@/helpers/virtual-fulfillment';
+import {
+  collectVirtualFulfillment,
+  getPendingWebhookDeliveries,
+} from '@/helpers/virtual-fulfillment';
 import { formatDate } from '@/utils/format';
 
 const props = defineProps<{
   paid: boolean;
   cancelled: boolean;
   fulfillments: FulfillmentUcResponse[];
+  orderItems?: OrderItemResponse[];
   loading: boolean;
   error: boolean;
 }>();
@@ -22,6 +27,19 @@ const emit = defineEmits<{
 }>();
 
 const content = computed(() => collectVirtualFulfillment(props.fulfillments));
+const pendingWebhook = computed(() =>
+  props.paid && !props.cancelled ? getPendingWebhookDeliveries(props.orderItems) : [],
+);
+const pendingWebhookQuantity = computed(() =>
+  pendingWebhook.value.reduce((sum, entry) => sum + entry.quantity, 0),
+);
+const hasBodyContent = computed(
+  () =>
+    content.value.deliveries.length > 0 ||
+    content.value.cdks.length > 0 ||
+    content.value.resources.length > 0 ||
+    pendingWebhook.value.length > 0,
+);
 const hasCompletedDelivery = computed(() =>
   content.value.deliveries.some((delivery) => delivery.status === 'COMPLETED'),
 );
@@ -75,7 +93,7 @@ function toggleSecret(key: string) {
     </view>
 
     <view
-      v-if="!paid || loading || error || !content.deliveries.length"
+      v-if="!paid || loading || error || !hasBodyContent"
       class="text-[26rpx] leading-relaxed text-slate-500"
     >
       <text v-if="cancelled">{{ $t('order.virtual.cancelled') }}</text>
@@ -95,6 +113,35 @@ function toggleSecret(key: string) {
     </view>
 
     <template v-else>
+      <view v-if="pendingWebhook.length" class="mt-4 rounded-1.5 bg-orange-50 p-3">
+        <view class="flex items-start justify-between gap-3">
+          <text class="text-xs font-semibold text-orange-800">
+            {{ $t('order.virtual.webhook.waitingTitle') }}
+          </text>
+          <text class="shrink-0 text-[22rpx] text-orange-700">
+            {{ $t('order.virtual.webhook.remaining', { count: pendingWebhookQuantity }) }}
+          </text>
+        </view>
+        <text class="mt-1 block text-[23rpx] leading-relaxed text-orange-700">
+          {{ $t('order.virtual.webhook.waitingMessage') }}
+        </text>
+        <view
+          v-for="entry in pendingWebhook"
+          :key="entry.key"
+          class="mt-2.5 pt-2.5 border-0 border-t border-solid border-orange-100"
+        >
+          <text class="block text-[25rpx] font-medium leading-snug text-slate-800">
+            {{ entry.title || $t('order.virtual.unknownItem') }} × {{ entry.quantity }}
+          </text>
+          <text
+            v-if="entry.deliveryMessage"
+            class="mt-1 block whitespace-pre-wrap break-all text-[23rpx] leading-relaxed text-slate-600"
+          >
+            {{ entry.deliveryMessage }}
+          </text>
+        </view>
+      </view>
+
       <view v-if="content.cdks.length" class="mt-4">
         <text class="text-xs font-medium text-slate-500">{{ $t('order.virtual.cdks') }}</text>
         <view
@@ -196,7 +243,10 @@ function toggleSecret(key: string) {
         {{ $t('order.virtual.noContent') }}
       </text>
 
-      <view class="mt-5 border-t border-t-solid border-t-slate-100 pt-3.5">
+      <view
+        v-if="content.deliveries.length"
+        class="mt-5 border-t border-t-solid border-t-slate-100 pt-3.5"
+      >
         <text class="mb-3 block text-[24rpx] font-semibold text-slate-600">{{
           $t('order.virtual.history')
         }}</text>

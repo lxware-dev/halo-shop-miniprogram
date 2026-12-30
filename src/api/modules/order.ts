@@ -1,6 +1,8 @@
 import { alovaInst } from '@/utils/request';
 import type {
   OrderResponse,
+  OrderLogisticsResponse,
+  OrderReorderResponse,
   FulfillmentUcResponse,
   PaymentMethodPublicResponse,
   PaymentInitiateRequest,
@@ -39,6 +41,23 @@ export const orderApi = {
   getOrderFulfillments: (orderCode: string) =>
     api.Get<FulfillmentUcResponse[]>(
       `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${orderCode}/fulfillments`,
+    ),
+
+  /**
+   * Fetch shipment tracking details for the current user's order
+   */
+  getOrderLogistics: (orderCode: string) =>
+    api.Get<OrderLogisticsResponse>(
+      `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${encodeURIComponent(orderCode)}/logistics`,
+    ),
+
+  /**
+   * Add purchasable items from the order back to the cart
+   */
+  reorderOrder: (orderCode: string) =>
+    api.Post<OrderReorderResponse>(
+      `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${encodeURIComponent(orderCode)}/reorder`,
+      {},
     ),
 
   /**
