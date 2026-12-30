@@ -27,6 +27,7 @@ import {
 import type {
   OrderItemResponse,
   FulfillmentUcResponse,
+  RefundUcResponse,
   CustomerDigitalResourceUcResponse,
 } from '@halo-dev/api-client';
 import { formatImageUrlWithThumbnail } from '@/helpers/image';
@@ -34,6 +35,13 @@ import { openPurchasedDigitalResource } from '@/helpers/digital-resource';
 import { findShippingLabel } from '@/helpers/fulfillment';
 import { getOrderReceiptTimes } from '@/helpers/order-receipt';
 import { getOrderAmountSummary } from '@/helpers/order-amounts';
+import {
+  canRequestOrderRefund,
+  getRefundBadgeClasses,
+  getRefundDeadline,
+  getRefundStatusKey,
+  sortRefundsNewestFirst,
+} from '@/helpers/refund';
 
 const { t } = useI18n();
 const userStore = useUserStore();
@@ -53,16 +61,21 @@ const {
   getAccountKey: () => (userStore.isLoggedIn ? (userStore.profile?.metadata.name ?? null) : null),
   guardAccess: guardCurrentPageAccess,
   request: async (code) => {
-    const [orderData, fulfillResult] = await Promise.all([
+    const [orderData, fulfillResult, refundResult] = await Promise.all([
       sendRequest(orderApi.getOrder(code)),
       sendRequest(orderApi.getOrderFulfillments(code))
         .then((data) => ({ ok: true as const, data: data as FulfillmentUcResponse[] }))
         .catch(() => ({ ok: false as const, data: [] as FulfillmentUcResponse[] })),
+      sendRequest(orderApi.getOrderRefunds(code))
+        .then((data) => ({ ok: true as const, data: (data ?? []) as RefundUcResponse[] }))
+        .catch(() => ({ ok: false as const, data: [] as RefundUcResponse[] })),
     ]);
     return {
       orderData,
       fulfillData: fulfillResult.data,
       fulfillError: !fulfillResult.ok,
+      refundData: refundResult.data,
+      refundError: !refundResult.ok,
     };
   },
   canConfirm: canConfirmReceive,
@@ -84,6 +97,9 @@ const fulfillments = computed(() => detailData.value?.fulfillData ?? []);
 const loadError = computed(() => !!loadErrorRaw.value);
 const fulfillmentsLoading = computed(() => loading.value);
 const fulfillmentError = computed(() => Boolean(detailData.value?.fulfillError));
+const refunds = computed(() => sortRefundsNewestFirst(detailData.value?.refundData));
+const refundError = computed(() => Boolean(detailData.value?.refundError));
+const latestRefund = computed(() => refunds.value[0]);
 
 onLoad((options) => {
   setOrderCode(options?.orderCode ?? '');
@@ -244,13 +260,17 @@ const showConfirmReceive = computed(() => !!order.value && canConfirmReceive(ord
 const showViewLogistics = computed(() => !!order.value && canViewLogistics(order.value));
 const showCancelOrder = computed(() => !!order.value && canCancelOrder(order.value));
 const showBuyAgain = computed(() => !!order.value && canBuyAgain(order.value));
+const showRefundAction = computed(() => canRequestOrderRefund(order.value));
+const refundDeadline = computed(() => getRefundDeadline(order.value));
+const showRefundCard = computed(() => showRefundAction.value || refunds.value.length > 0);
 const hasBottomActions = computed(
   () =>
     showPayNow.value ||
     showCancelOrder.value ||
     showViewLogistics.value ||
     showConfirmReceive.value ||
-    showBuyAgain.value,
+    showBuyAgain.value ||
+    showRefundAction.value,
 );
 
 const {
@@ -282,6 +302,15 @@ function onPayNow() {
 
 function onViewLogistics() {
   uni.navigateTo({ url: `/subpkg-trade/logistics/index?orderCode=${orderCode.value}` });
+}
+
+function onOpenAfterSale() {
+  if (!orderCode.value) {
+    return;
+  }
+  uni.navigateTo({
+    url: `/subpkg-mine/after-sale/index?orderCode=${encodeURIComponent(orderCode.value)}`,
+  });
 }
 
 function onCancelOrder() {
@@ -595,6 +624,53 @@ async function onOpenDigitalResource(resource: CustomerDigitalResourceUcResponse
       </view>
     </view>
 
+    <view
+      v-if="showRefundCard"
+      class="mx-3 mt-3 rounded-2 bg-white p-4 shadow-card"
+      @tap="onOpenAfterSale"
+    >
+      <view class="flex items-center justify-between gap-3">
+        <text class="text-sm text-slate-950 font-medium">{{ $t('order.refund.title') }}</text>
+        <TIcon name="chevron-right" v-bind="{ size: '28rpx', color: ICON_COLOR.muted }" />
+      </view>
+
+      <view v-if="latestRefund" class="mt-3 flex items-center justify-between gap-3">
+        <view class="min-w-0 flex flex-col gap-1">
+          <text class="text-xs text-slate-500">
+            {{ $t('refund.requestedAt') }}{{ formatDate(latestRefund.requestedAt) }}
+          </text>
+          <text class="text-sm font-medium text-slate-950">
+            {{ $t('refund.amount') }} {{ formatCurrency(latestRefund.totalAmount) }}
+          </text>
+        </view>
+        <view
+          class="shrink-0 rounded-full px-2.5 py-0.5"
+          :class="getRefundBadgeClasses(latestRefund.status).bg"
+        >
+          <text
+            class="text-xs font-medium"
+            :class="getRefundBadgeClasses(latestRefund.status).text"
+          >
+            {{ $t(getRefundStatusKey(latestRefund.status)) }}
+          </text>
+        </view>
+      </view>
+
+      <view v-else-if="showRefundAction" class="mt-2 flex flex-col gap-1">
+        <text class="text-xs text-slate-500">
+          {{
+            refundDeadline
+              ? $t('order.refund.deadline', { time: formatDate(refundDeadline) })
+              : $t('order.refund.eligible')
+          }}
+        </text>
+        <view v-if="refundError" class="flex items-center justify-between gap-2">
+          <text class="text-xs text-slate-400">{{ $t('order.refund.loadFailed') }}</text>
+          <text class="text-xs text-brand" @tap.stop="retryLoadData">{{ $t('common.retry') }}</text>
+        </view>
+      </view>
+    </view>
+
     <view class="mx-3 mt-3 rounded-2 bg-white p-4 shadow-card">
       <view class="mb-4 flex items-center">
         <text class="text-sm text-slate-950 font-medium">{{ $t('order.infoTitle') }}</text>
@@ -664,6 +740,14 @@ async function onOpenDigitalResource(resource: CustomerDigitalResourceUcResponse
     v-if="order && hasBottomActions"
     class="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-end gap-3 px-4 pt-4 bg-white/90 border-t border-t-solid border-t-brand/10 shadow-up backdrop-blur-md pb-safe-sm"
   >
+    <view
+      v-if="showRefundAction"
+      class="px-4 py-2.5 rounded-1.5 border border-solid border-slate-200"
+      @tap="onOpenAfterSale"
+    >
+      <text class="text-sm text-slate-950 font-medium">{{ $t('order.refund.apply') }}</text>
+    </view>
+
     <view
       v-if="showCancelOrder"
       class="px-4 py-2.5 rounded-1.5 border border-solid border-slate-200"

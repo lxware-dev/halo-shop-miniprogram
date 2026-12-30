@@ -62,6 +62,13 @@ const ORDER_STATUS_INFO_PRESETS = {
     heroBgClass: 'order-hero-warning',
     subtitle: 'order.status.partialRefundedSubtitle',
   },
+  REFUND_REQUESTED: {
+    label: 'order.status.refundRequested',
+    textClass: 'text-amber-700',
+    bgClass: 'bg-amber-100',
+    heroBgClass: 'order-hero-warning',
+    subtitle: 'order.status.refundRequestedSubtitle',
+  },
   COMPLETED: {
     label: 'order.status.completed',
     textClass: 'text-emerald-700',
@@ -184,6 +191,8 @@ export function getOrderStatusInfo(order: OrderResponse): OrderStatusInfo {
     preset = ORDER_STATUS_INFO_PRESETS.REFUNDED;
   } else if (order.refundStatus === 'PARTIAL') {
     preset = ORDER_STATUS_INFO_PRESETS.PARTIAL_REFUNDED;
+  } else if (order.refundStatus === 'REQUESTED') {
+    preset = ORDER_STATUS_INFO_PRESETS.REFUND_REQUESTED;
   } else if (order.status === 'ARCHIVED') {
     preset = ORDER_STATUS_INFO_PRESETS.COMPLETED;
   } else if (order.paymentStatus === 'PAID') {

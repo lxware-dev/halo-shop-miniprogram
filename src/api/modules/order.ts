@@ -5,6 +5,8 @@ import type {
   PaymentMethodPublicResponse,
   PaymentInitiateRequest,
   PaymentInitiateResponse,
+  RefundCreateRequest,
+  RefundUcResponse,
 } from '@halo-dev/api-client';
 import type { PageResponse, PageQuery } from '@/types/api';
 
@@ -37,6 +39,23 @@ export const orderApi = {
   getOrderFulfillments: (orderCode: string) =>
     api.Get<FulfillmentUcResponse[]>(
       `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${orderCode}/fulfillments`,
+    ),
+
+  /**
+   * List refund records for the current user's order
+   */
+  getOrderRefunds: (orderCode: string) =>
+    api.Get<RefundUcResponse[]>(
+      `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${encodeURIComponent(orderCode)}/refunds`,
+    ),
+
+  /**
+   * Request a whole-order refund before shipment
+   */
+  requestOrderRefund: (orderCode: string, payload?: RefundCreateRequest) =>
+    api.Post<RefundUcResponse>(
+      `/apis/uc.api.ecommerce.halo.run/v1alpha1/orders/${encodeURIComponent(orderCode)}/refunds`,
+      payload ?? {},
     ),
 
   /**

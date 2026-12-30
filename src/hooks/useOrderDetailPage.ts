@@ -1,10 +1,12 @@
 import { ref, shallowRef, watch } from 'vue';
-import type { FulfillmentUcResponse, OrderResponse } from '@halo-dev/api-client';
+import type { FulfillmentUcResponse, OrderResponse, RefundUcResponse } from '@halo-dev/api-client';
 
 export interface OrderDetailData {
   orderData: OrderResponse;
   fulfillData: FulfillmentUcResponse[];
   fulfillError?: boolean;
+  refundData?: RefundUcResponse[];
+  refundError?: boolean;
 }
 
 interface OrderDetailPageOptions {
