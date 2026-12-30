@@ -1,20 +1,25 @@
 import { defineMock } from '@alova/mock';
 import { faker } from '@faker-js/faker/locale/zh_CN';
 import type {
+  CalculateResult,
   CheckoutContextResponse,
   CheckoutItemResponse,
-  CalculateResult,
+  CouponDetail,
+  CouponRejection,
+  CustomerCouponResponse,
   MpCheckoutSubmitRequest,
   OrderCreateResponse,
   PaymentMethodPublicResponse,
   PrepareCheckoutRequest,
   UserAddressUpsertRequest,
 } from '@halo-dev/api-client';
+import type { HaloProblemDetail } from '@/types/api';
 import {
   MOCK_VIRTUAL_VARIANT_ID,
   mockVirtualProduct,
   mockVirtualVariant,
 } from '@/mock/data/virtual-product';
+import { MOCK_COUPON_RULES, MOCK_DISCOUNTS, mockMyCoupons } from '@/mock/data/coupon';
 import { getMockCartItemById } from './cart.mock';
 
 /**
@@ -31,6 +36,11 @@ export interface MockCreatedOrder {
   shippingAmount: number;
   totalAmount: number;
   payableAmount: number;
+  discountAmount?: number;
+  couponDiscountAmount?: number;
+  discountCode?: string;
+  discountName?: string;
+  appliedCoupons?: CouponDetail[];
   items: CheckoutItemResponse[];
   selectedAddressId?: number;
   customerNotes?: string;
@@ -39,6 +49,279 @@ export interface MockCreatedOrder {
 }
 
 export const createdOrdersMap = new Map<string, MockCreatedOrder>();
+
+interface MockSelection {
+  customerCouponIds?: number[];
+  discountCode?: string;
+}
+
+interface NormalizedMockSelection {
+  customerCouponIds: number[];
+  discountCode?: string;
+}
+
+interface MockDiscountResult {
+  discountId?: number;
+  discountName?: string;
+  discountCode?: string;
+  discountAmount: number;
+}
+
+interface MockCouponsResult {
+  appliedCoupons: CouponDetail[];
+  rejectedCoupons: CouponRejection[];
+  couponDiscountAmount: number;
+}
+
+class MockCheckoutProblem extends Error {
+  constructor(
+    readonly type: string,
+    readonly detail: string,
+  ) {
+    super(detail);
+  }
+
+  toResponse() {
+    const body: HaloProblemDetail = {
+      type: this.type,
+      title: 'Bad Request',
+      detail: this.detail,
+      status: 400,
+    };
+    return { status: 400, statusText: 'Bad Request', body };
+  }
+}
+
+function roundAmount(value: number): number {
+  return Number(value.toFixed(2));
+}
+
+function normalizeMockSelection(selection?: MockSelection | null): NormalizedMockSelection {
+  const ids: number[] = [];
+  for (const id of selection?.customerCouponIds ?? []) {
+    if (Number.isInteger(id) && id > 0 && !ids.includes(id)) {
+      ids.push(id);
+    }
+  }
+  const discountCode = selection?.discountCode?.trim();
+  return {
+    customerCouponIds: ids,
+    ...(discountCode ? { discountCode } : {}),
+  };
+}
+
+function getSelectionKey(selection?: MockSelection | null): string {
+  const normalized = normalizeMockSelection(selection);
+  return `${normalized.discountCode?.toUpperCase() ?? ''}|${normalized.customerCouponIds.join(',')}`;
+}
+
+function resolveMockDiscount(
+  discountCode: string | undefined,
+  saleSubtotal: number,
+): MockDiscountResult {
+  const normalizedCode = discountCode?.trim().toUpperCase();
+  if (!normalizedCode) {
+    return { discountAmount: 0 };
+  }
+  if (normalizedCode === 'EXPIRED') {
+    throw new MockCheckoutProblem(
+      'problemDetail.ecommerce.discount.expired',
+      'Discount has expired.',
+    );
+  }
+  if (normalizedCode === 'FUTURE') {
+    throw new MockCheckoutProblem(
+      'problemDetail.ecommerce.discount.notYetValid',
+      'Discount is not yet valid.',
+    );
+  }
+  if (normalizedCode === 'LIMITED') {
+    throw new MockCheckoutProblem(
+      'problemDetail.ecommerce.discount.usageLimitReached',
+      'Discount usage limit has been reached.',
+    );
+  }
+
+  const discount = MOCK_DISCOUNTS.find((item) => item.code === normalizedCode);
+  if (!discount) {
+    throw new MockCheckoutProblem(
+      'problemDetail.ecommerce.discount.codeNotFound',
+      'Discount code was not found.',
+    );
+  }
+  if (saleSubtotal < discount.minOrderAmount) {
+    throw new MockCheckoutProblem(
+      'problemDetail.ecommerce.discount.minOrderAmountNotMet',
+      'Minimum order amount is not met.',
+    );
+  }
+
+  let discountAmount =
+    discount.calculationType === 'PERCENTAGE'
+      ? (saleSubtotal * discount.discountValue) / 100
+      : discount.discountValue;
+  if (
+    discount.calculationType === 'PERCENTAGE' &&
+    discount.maxDiscountAmount &&
+    discount.maxDiscountAmount > 0
+  ) {
+    discountAmount = Math.min(discountAmount, discount.maxDiscountAmount);
+  }
+  discountAmount = roundAmount(Math.min(discountAmount, saleSubtotal));
+  if (discountAmount <= 0) {
+    return { discountAmount: 0 };
+  }
+
+  return {
+    discountId: discount.id,
+    discountCode: discount.code,
+    discountName: discount.name,
+    discountAmount,
+  };
+}
+
+function calculateMockCouponAmount(
+  coupon: CustomerCouponResponse,
+  saleSubtotal: number,
+  itemDetails: NonNullable<CalculateResult['itemDetails']>,
+): number {
+  const rule = MOCK_COUPON_RULES.find((item) => item.couponId === coupon.couponId);
+  const qualifyingItems = itemDetails.filter(
+    (item) => !(rule?.excludeSaleItems && (item.originalPrice ?? 0) > (item.salePrice ?? 0)),
+  );
+  const scopeSubtotal = roundAmount(
+    qualifyingItems.reduce((sum, item) => sum + (item.saleSubtotal ?? 0), 0),
+  );
+  if (scopeSubtotal <= 0 || saleSubtotal <= 0) {
+    return 0;
+  }
+
+  if (coupon.calculationType === 'PERCENTAGE') {
+    const computed = (scopeSubtotal * (coupon.discountValue ?? 0)) / 100;
+    const capped =
+      coupon.maxDiscountAmount && coupon.maxDiscountAmount > 0
+        ? Math.min(computed, coupon.maxDiscountAmount)
+        : computed;
+    return roundAmount(Math.min(capped, scopeSubtotal));
+  }
+  return roundAmount(Math.min(coupon.discountValue ?? 0, scopeSubtotal));
+}
+
+function resolveMockCoupons(
+  selection: MockSelection | undefined,
+  saleSubtotal: number,
+  discountAmount: number,
+  itemDetails: NonNullable<CalculateResult['itemDetails']>,
+): MockCouponsResult {
+  const ids = normalizeMockSelection(selection).customerCouponIds;
+  if (!ids.length) {
+    return { appliedCoupons: [], rejectedCoupons: [], couponDiscountAmount: 0 };
+  }
+
+  const rejected: CouponRejection[] = [];
+  const valid: CustomerCouponResponse[] = [];
+  for (const id of ids) {
+    const coupon = mockMyCoupons.find((item) => item.id === id);
+    if (!coupon) {
+      rejected.push({
+        customerCouponId: id,
+        reasonCode: 'notFound',
+        reasonMessage: 'Coupon not found.',
+      });
+      continue;
+    }
+    if (coupon.status !== 'AVAILABLE') {
+      rejected.push({
+        customerCouponId: id,
+        couponName: coupon.couponName,
+        reasonCode: 'notAvailable',
+        reasonMessage: 'Coupon is not available.',
+      });
+      continue;
+    }
+    const expiresAt = coupon.expiresAt ? Date.parse(coupon.expiresAt) : Number.NaN;
+    if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+      rejected.push({
+        customerCouponId: id,
+        couponName: coupon.couponName,
+        reasonCode: 'couponExpired',
+        reasonMessage: 'Coupon has expired.',
+      });
+      continue;
+    }
+    if ((coupon.minOrderAmount ?? 0) > saleSubtotal) {
+      rejected.push({
+        customerCouponId: id,
+        couponName: coupon.couponName,
+        reasonCode: 'minOrderAmountNotMet',
+        reasonMessage: 'Minimum order amount is not met.',
+      });
+      continue;
+    }
+    if (discountAmount > 0 && coupon.combineWithOrderDiscount !== true) {
+      rejected.push({
+        customerCouponId: id,
+        couponName: coupon.couponName,
+        reasonCode: 'incompatibleWithDiscount',
+        reasonMessage: 'Coupon cannot be combined with the current discount.',
+      });
+      continue;
+    }
+    valid.push(coupon);
+  }
+
+  let eligible = valid;
+  if (valid.length > 1) {
+    const nonCombinableIndex = valid.findIndex((coupon) => coupon.combineWithCoupons !== true);
+    if (nonCombinableIndex >= 0) {
+      const kept = valid[nonCombinableIndex]!;
+      for (let index = 0; index < valid.length; index += 1) {
+        if (index === nonCombinableIndex) {
+          continue;
+        }
+        const coupon = valid[index]!;
+        rejected.push({
+          customerCouponId: coupon.id,
+          couponName: coupon.couponName,
+          reasonCode: 'incompatibleWithOtherCoupons',
+          reasonMessage: 'Coupon cannot be combined with other coupons.',
+        });
+      }
+      eligible = [kept];
+    }
+  }
+
+  const appliedCoupons: CouponDetail[] = [];
+  let remaining = Math.max(0, roundAmount(saleSubtotal - discountAmount));
+  for (const coupon of eligible) {
+    const amount = roundAmount(
+      Math.min(calculateMockCouponAmount(coupon, saleSubtotal, itemDetails), remaining),
+    );
+    if (amount <= 0) {
+      rejected.push({
+        customerCouponId: coupon.id,
+        couponName: coupon.couponName,
+        reasonCode: 'noDiscount',
+        reasonMessage: 'Coupon provides no discount for this order.',
+      });
+      continue;
+    }
+    appliedCoupons.push({
+      customerCouponId: coupon.id,
+      couponName: coupon.couponName,
+      discountAmount: amount,
+    });
+    remaining = roundAmount(remaining - amount);
+  }
+
+  return {
+    appliedCoupons,
+    rejectedCoupons: rejected,
+    couponDiscountAmount: roundAmount(
+      appliedCoupons.reduce((sum, coupon) => sum + (coupon.discountAmount ?? 0), 0),
+    ),
+  };
+}
 
 function generateInlineUserAddress(): UserAddressUpsertRequest {
   return {
@@ -57,6 +340,7 @@ function generateCheckoutContext(
   source?: PrepareCheckoutRequest['source'],
   sourceItems?: PrepareCheckoutRequest['items'],
   selectedAddressId?: number,
+  selection?: MockSelection,
 ): CheckoutContextResponse {
   const itemCount = Math.max(sourceItems?.length ?? 0, 1);
   const items: CheckoutItemWithCartId[] = Array.from({ length: itemCount }, (_, i) => {
@@ -123,36 +407,66 @@ function generateCheckoutContext(
     return item;
   });
 
-  const originalTotalAmount = items.reduce(
-    (sum, item) => sum + (item.price ?? 0) * 1.25 * (item.quantity ?? 1),
-    0,
+  const itemDetails: NonNullable<CalculateResult['itemDetails']> = items.map((item) => {
+    const originalPrice = roundAmount((item.price ?? 0) * 1.25);
+    const salePrice = item.price ?? 0;
+    const quantity = item.quantity ?? 1;
+    return {
+      productId: item.product?.id,
+      productVariantId: item.productVariant?.id,
+      quantity,
+      originalPrice,
+      salePrice,
+      originalSubtotal: roundAmount(originalPrice * quantity),
+      saleSubtotal: roundAmount(salePrice * quantity),
+      discountAmount: roundAmount((originalPrice - salePrice) * quantity),
+    };
+  });
+  const originalTotalAmount = roundAmount(
+    itemDetails.reduce((sum, item) => sum + (item.originalSubtotal ?? 0), 0),
   );
-  const saleTotalAmount = items.reduce(
-    (sum, item) => sum + (item.price ?? 0) * (item.quantity ?? 1),
-    0,
+  const saleTotalAmount = roundAmount(
+    itemDetails.reduce((sum, item) => sum + (item.saleSubtotal ?? 0), 0),
   );
   // Free shipping for orders over 99 yuan
   const isShippingRequired = items.some((item) => item.productVariant?.shippingRequired !== false);
   const shippingFee = !isShippingRequired || saleTotalAmount >= 99 ? 0 : 10;
-  const totalDiscountAmount = Number((originalTotalAmount - saleTotalAmount).toFixed(2));
-  const payableAmount = saleTotalAmount + shippingFee;
+  const totalDiscountAmount = roundAmount(originalTotalAmount - saleTotalAmount);
+  const discountResult = resolveMockDiscount(selection?.discountCode, saleTotalAmount);
+  const couponResult = resolveMockCoupons(
+    selection,
+    saleTotalAmount,
+    discountResult.discountAmount,
+    itemDetails,
+  );
+  const payableAmount = roundAmount(
+    Math.max(
+      0,
+      saleTotalAmount +
+        shippingFee -
+        discountResult.discountAmount -
+        couponResult.couponDiscountAmount,
+    ),
+  );
   const userAddress =
     isShippingRequired && !selectedAddressId ? generateInlineUserAddress() : undefined;
   const shippingPending = isShippingRequired && !selectedAddressId && !userAddress;
 
   const calculateResult: CalculateResult = {
-    originalTotalAmount: Number(originalTotalAmount.toFixed(2)),
-    saleTotalAmount: Number(saleTotalAmount.toFixed(2)),
+    originalTotalAmount,
+    saleTotalAmount,
     shippingFeeAmount: shippingFee,
     shippingPending,
     totalDiscountAmount,
-    payableAmount: Number(payableAmount.toFixed(2)),
-    itemDetails: items.map((item) => ({
-      productVariantId: item.productVariant?.id,
-      originalPrice: Number(((item.price ?? 0) * 1.25).toFixed(2)),
-      salePrice: item.price,
-      quantity: item.quantity,
-    })),
+    discountAmount: discountResult.discountAmount,
+    ...(discountResult.discountId != null ? { discountId: discountResult.discountId } : {}),
+    ...(discountResult.discountName ? { discountName: discountResult.discountName } : {}),
+    ...(discountResult.discountCode ? { discountCode: discountResult.discountCode } : {}),
+    couponDiscountAmount: couponResult.couponDiscountAmount,
+    appliedCoupons: couponResult.appliedCoupons,
+    rejectedCoupons: couponResult.rejectedCoupons,
+    payableAmount,
+    itemDetails,
     shippingDetails:
       shippingFee > 0
         ? [
@@ -208,6 +522,7 @@ function generateOrderCode(): string {
 }
 
 const contextCache = new Map<string, CheckoutContextResponse>();
+const contextSelectionKeys = new Map<string, string>();
 
 function getSubmitItemsKey(items?: MpCheckoutSubmitRequest['items']): string {
   return (items ?? [])
@@ -218,9 +533,18 @@ function getSubmitItemsKey(items?: MpCheckoutSubmitRequest['items']): string {
 
 function resolveContextBySubmitPayload(payload: MpCheckoutSubmitRequest): CheckoutContextResponse {
   const submitItemsKey = getSubmitItemsKey(payload.items);
-  const matched = [...contextCache.values()].find((ctx) => {
+  const selection = {
+    customerCouponIds: payload.customerCouponIds,
+    discountCode: payload.discountCode,
+  };
+  const selectionKey = getSelectionKey(selection);
+  let matched: CheckoutContextResponse | undefined;
+  for (const ctx of contextCache.values()) {
     if ((ctx.source ?? 'CART') !== payload.source) {
-      return false;
+      continue;
+    }
+    if (contextSelectionKeys.get(ctx.id ?? '') !== selectionKey) {
+      continue;
     }
     const ctxItemsKey = getSubmitItemsKey(
       (ctx.items ?? []).map((item) => ({
@@ -229,8 +553,10 @@ function resolveContextBySubmitPayload(payload: MpCheckoutSubmitRequest): Checko
         quantity: item.quantity ?? 1,
       })),
     );
-    return ctxItemsKey === submitItemsKey;
-  });
+    if (ctxItemsKey === submitItemsKey) {
+      matched = ctx;
+    }
+  }
   return (
     matched ??
     generateCheckoutContext(
@@ -238,6 +564,7 @@ function resolveContextBySubmitPayload(payload: MpCheckoutSubmitRequest): Checko
       payload.source,
       payload.items,
       payload.selectedAddressId,
+      selection,
     )
   );
 }
@@ -253,14 +580,27 @@ export default defineMock({
   '[POST]/apis/mp.api.ecommerce.halo.run/v1alpha1/checkout/-/prepare': ({ data }) => {
     const body = data as PrepareCheckoutRequest;
     const contextId = faker.string.uuid();
-    const context = generateCheckoutContext(
-      contextId,
-      body.source,
-      body.items,
-      body.selectedAddressId,
-    );
-    contextCache.set(contextId, context);
-    return context;
+    const selection = {
+      customerCouponIds: body.customerCouponIds,
+      discountCode: body.discountCode,
+    };
+    try {
+      const context = generateCheckoutContext(
+        contextId,
+        body.source,
+        body.items,
+        body.selectedAddressId,
+        selection,
+      );
+      contextCache.set(contextId, context);
+      contextSelectionKeys.set(contextId, getSelectionKey(selection));
+      return context;
+    } catch (error) {
+      if (error instanceof MockCheckoutProblem) {
+        return error.toResponse();
+      }
+      throw error;
+    }
   },
 
   /**
@@ -269,28 +609,41 @@ export default defineMock({
    */
   '[POST]/apis/mp.api.ecommerce.halo.run/v1alpha1/checkout/-/submit': ({ data }) => {
     const body = data as MpCheckoutSubmitRequest;
-    const context = resolveContextBySubmitPayload(body);
-    const orderCode = generateOrderCode();
+    try {
+      const context = resolveContextBySubmitPayload(body);
+      const orderCode = generateOrderCode();
+      const calculated = context.calculateResult;
 
-    // Store the new order in the shared map (read by order.mock.ts)
-    createdOrdersMap.set(orderCode, {
-      orderCode,
-      contextId: context.id,
-      subtotalAmount: context.calculateResult?.saleTotalAmount ?? 0,
-      shippingAmount: context.calculateResult?.shippingFeeAmount ?? 0,
-      totalAmount: context.calculateResult?.payableAmount ?? 0,
-      payableAmount: context.calculateResult?.payableAmount ?? 0,
-      items: context.items ?? [],
-      selectedAddressId: body.selectedAddressId,
-      customerNotes: body.customerNotes,
-      createdAt: new Date().toISOString(),
-    });
-
-    // Return a standard checkout response
-    return {
-      order: {
+      // Store the new order in the shared map (read by order.mock.ts)
+      createdOrdersMap.set(orderCode, {
         orderCode,
-      },
-    } satisfies OrderCreateResponse;
+        contextId: context.id,
+        subtotalAmount: calculated?.saleTotalAmount ?? 0,
+        shippingAmount: calculated?.shippingFeeAmount ?? 0,
+        totalAmount: calculated?.payableAmount ?? 0,
+        payableAmount: calculated?.payableAmount ?? 0,
+        discountAmount: calculated?.discountAmount ?? 0,
+        couponDiscountAmount: calculated?.couponDiscountAmount ?? 0,
+        discountCode: calculated?.discountCode,
+        discountName: calculated?.discountName,
+        appliedCoupons: calculated?.appliedCoupons ?? [],
+        items: context.items ?? [],
+        selectedAddressId: body.selectedAddressId,
+        customerNotes: body.customerNotes,
+        createdAt: new Date().toISOString(),
+      });
+
+      // Return a standard checkout response
+      return {
+        order: {
+          orderCode,
+        },
+      } satisfies OrderCreateResponse;
+    } catch (error) {
+      if (error instanceof MockCheckoutProblem) {
+        return error.toResponse();
+      }
+      throw error;
+    }
   },
 });

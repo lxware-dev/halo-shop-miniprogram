@@ -582,6 +582,32 @@ const WEBHOOK_ITEM: OrderItemResponse = {
 
 const ADAPTATION_ORDERS: OrderResponse[] = [
   {
+    orderCode: 'MOCK-COUPON-APPLIED',
+    status: 'OPEN',
+    paymentStatus: 'PAID',
+    fulfillmentStatus: 'FULFILLED',
+    refundStatus: 'NONE',
+    subtotalAmount: 199,
+    shippingAmount: 0,
+    discountAmount: 20,
+    discountName: '满 100 减 20',
+    discountCode: 'SAVE20',
+    couponDiscountAmount: 10,
+    appliedCoupons: [
+      {
+        customerCouponId: 101,
+        couponName: '满 99 减 10',
+        discountAmount: 10,
+      },
+    ],
+    totalAmount: 169,
+    payableAmount: 169,
+    items: [{ ...SHIPPING_ITEM, unitPrice: 99.5, quantity: 2, fulfilledQuantity: 2 }],
+    shippingAddress: generateShippingAddress(),
+    createdAt: new Date(Date.now() - 3 * 24 * 3600_000).toISOString(),
+    paidAt: new Date(Date.now() - 3 * 24 * 3600_000).toISOString(),
+  },
+  {
     orderCode: 'MOCK-WEBHOOK-PENDING',
     status: 'OPEN',
     paymentStatus: 'PAID',
@@ -710,9 +736,12 @@ function getAllOrders(): OrderResponse[] {
       refundStatus: 'NONE',
       subtotalAmount: mock.subtotalAmount,
       shippingAmount: mock.shippingAmount,
-      discountAmount: 0,
-      couponDiscountAmount: 0,
-      totalAmount: mock.payableAmount,
+      discountAmount: mock.discountAmount ?? 0,
+      couponDiscountAmount: mock.couponDiscountAmount ?? 0,
+      discountCode: mock.discountCode,
+      discountName: mock.discountName,
+      appliedCoupons: mock.appliedCoupons,
+      totalAmount: mock.totalAmount,
       items,
       shippingAddress: items.some((item) => item.productVariantSnapshot?.shippingRequired)
         ? generateShippingAddress()
