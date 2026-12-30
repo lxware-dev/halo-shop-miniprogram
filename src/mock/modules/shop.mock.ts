@@ -11,6 +11,7 @@ export default defineMock({
    */
   '[GET]/apis/mp.api.ecommerce.halo.run/v1alpha1/ecommerceconfigs/shop': () => {
     return {
+      relatedProductsFallbackEnabled: true,
       contacts: [
         {
           type: 'LINK' as const,

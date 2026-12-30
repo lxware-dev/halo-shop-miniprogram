@@ -65,6 +65,7 @@ const enUS = {
   'product.goBuy': 'Go buy',
   'product.customerService': 'Support',
   'product.cart': 'Cart',
+  'product.relatedTitle': 'Related products',
 
   'sku.perOrderLimit': defineNamedMessage((named) => `Limit ${named('count')} per order`),
   'sku.perUserLimit': defineNamedMessage((named) => `Total limit ${named('count')} per customer`),

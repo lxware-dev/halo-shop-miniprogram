@@ -97,7 +97,7 @@ function generateProductContent(): string {
 }
 
 function generateProduct(id: number): ProductResponse {
-  const category = faker.helpers.arrayElement(TOP_CATEGORIES);
+  const category = TOP_CATEGORIES[(id - 1) % TOP_CATEGORIES.length]!;
   // Randomly select some colors and sizes to build a complete color x size spec matrix
   const usedColors = id === 1 ? ['黑色'] : faker.helpers.arrayElements(COLORS, { min: 2, max: 3 });
   const usedSizes = id === 1 ? ['S', 'L'] : faker.helpers.arrayElements(SIZES, { min: 2, max: 3 });
@@ -130,6 +130,7 @@ function generateProduct(id: number): ProductResponse {
       MOCK_TAGS[id % MOCK_TAGS.length]!,
       ...(id % 2 === 0 ? [MOCK_TAGS[(id + 1) % MOCK_TAGS.length]!] : []),
     ],
+    ...(id === 1 ? { relatedProductIds: [10, 2] } : {}),
     productVariants: variants,
     specDefinition: [
       {
@@ -250,10 +251,7 @@ export default defineMock({
     if (id === MOCK_VIRTUAL_PRODUCT_ID) {
       return mockVirtualProduct;
     }
-    if (id === 1) {
-      return PRODUCT_POOL.find((item) => item.id === 1) ?? generateProduct(id);
-    }
-    return generateProduct(id);
+    return PRODUCT_POOL.find((item) => item.id === id) ?? generateProduct(id);
   },
 
   /**
